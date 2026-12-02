@@ -23,6 +23,13 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="TTECH" />
     <link rel="apple-touch-icon" href="/pwa-icon-192.png" />
+    <link rel="preload" as="image" type="image/webp" href="/mxpatrol-background-fallback.webp" />
+    <script>
+      if (location.pathname === "/login") {
+        document.documentElement.classList.add("mx-login-pending");
+        document.documentElement.style.setProperty("background", '#020c0c url("/mxpatrol-background-fallback.webp") center / cover no-repeat fixed', "important");
+      }
+    </script>
     <meta property="og:title" content="TTECH – Patrol Intelligence">
   <meta name="twitter:title" content="TTECH – Patrol Intelligence">
   <meta property="og:description" content="AI-powered guard patrol management and monitoring platform">

@@ -2294,6 +2294,10 @@
   background: transparent !important;
 }
 
+.mx-video-shell.mx-login {
+  background: #020c0c !important;
+}
+
 .mx-video-fallback {
   position: fixed;
   inset: 0;
@@ -2308,6 +2312,10 @@
   opacity: 1;
 }
 
+.mx-login .mx-video-fallback {
+  background-color: #020c0c;
+}
+
 .mx-video-background {
   position: fixed;
   inset: 0;
@@ -2318,6 +2326,14 @@
   pointer-events: none;
   display: block;
   visibility: visible;
+  opacity: 1;
+}
+
+.mx-login .mx-video-background {
+  opacity: 0;
+}
+
+.mx-login.mx-video-shell--video-playing .mx-video-background {
   opacity: 1;
 }
 

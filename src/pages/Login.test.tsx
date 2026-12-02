@@ -32,7 +32,11 @@ beforeEach(() => {
 
 describe('collapsible login panel', () => {
   it('starts collapsed above the unchanged video and keeps entered credentials when collapsed again', () => {
+    document.documentElement.classList.add('mx-login-pending');
+    document.documentElement.style.setProperty('background', 'test', 'important');
     renderLogin();
+    expect(document.documentElement).not.toHaveClass('mx-login-pending');
+    expect(document.documentElement.style.background).toBe('');
     const panel = screen.getByRole('region', { name: 'Sign in' });
     const trigger = screen.getByRole('button', { name: 'Expand sign-in panel' });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');

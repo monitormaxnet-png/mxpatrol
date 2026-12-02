@@ -2,16 +2,18 @@ import { useState, type ReactNode } from 'react';
 
 type MxPatrolVideoBackgroundProps = {
   children: ReactNode;
+  fallbackImage?: string;
   shadeClassName?: string;
   shellClassName?: string;
 };
 
-export function MxPatrolVideoBackground({ children, shadeClassName = '', shellClassName = '' }: MxPatrolVideoBackgroundProps) {
+export function MxPatrolVideoBackground({ children, fallbackImage = '/mxpatrol-background-fallback.jpg', shadeClassName = '', shellClassName = '' }: MxPatrolVideoBackgroundProps) {
   const [videoFailed, setVideoFailed] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
 
   return (
-    <div className={['mx-video-shell', shellClassName, videoFailed ? 'mx-video-shell--fallback-only' : ''].filter(Boolean).join(' ')}>
-      <div className='mx-video-fallback' aria-hidden='true' />
+    <div className={['mx-video-shell', shellClassName, videoFailed ? 'mx-video-shell--fallback-only' : '', videoPlaying ? 'mx-video-shell--video-playing' : ''].filter(Boolean).join(' ')}>
+      <div className='mx-video-fallback' style={{ backgroundImage: `url("${fallbackImage}")` }} aria-hidden='true' />
       <video
         className='mx-video-background'
         autoPlay
@@ -19,12 +21,16 @@ export function MxPatrolVideoBackground({ children, shadeClassName = '', shellCl
         loop
         playsInline
         preload='auto'
-        poster='/mxpatrol-background-fallback.jpg'
+        poster={fallbackImage}
         src='/mxpatrol-background.mp4'
         aria-hidden='true'
         onLoadedData={() => setVideoFailed(false)}
         onCanPlay={() => setVideoFailed(false)}
-        onError={() => setVideoFailed(true)}
+        onPlaying={() => { setVideoFailed(false); setVideoPlaying(true); }}
+        onWaiting={() => setVideoPlaying(false)}
+        onStalled={() => setVideoPlaying(false)}
+        onPause={() => setVideoPlaying(false)}
+        onError={() => { setVideoFailed(true); setVideoPlaying(false); }}
       />
       <div className={['mx-video-shade', shadeClassName].filter(Boolean).join(' ')} aria-hidden='true' />
       <div className='mx-video-interface'>{children}</div>

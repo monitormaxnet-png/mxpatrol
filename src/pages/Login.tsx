@@ -22,6 +22,11 @@ const Login = () => {
     panelBodyRef.current?.toggleAttribute("inert", !expanded);
   }, [expanded]);
 
+  useLayoutEffect(() => {
+    document.documentElement.classList.remove("mx-login-pending");
+    document.documentElement.style.removeProperty("background");
+  }, []);
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError(null);
@@ -40,7 +45,7 @@ const Login = () => {
   };
 
   return (
-    <MxPatrolVideoBackground shellClassName="mx-login" shadeClassName="mx-login-background-shade">
+    <MxPatrolVideoBackground shellClassName="mx-login" shadeClassName="mx-login-background-shade" fallbackImage="/mxpatrol-background-fallback.webp">
       <main className="mx-login-interface">
         <section className="login-form-content mx-login-panel" data-expanded={expanded} aria-label="Sign in">
           <button

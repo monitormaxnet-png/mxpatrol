@@ -1,4 +1,5 @@
 import { signSecureDevicePayload } from "@/lib/secureDevice";
+import { newSosEventId, queuePendingSos, readPendingSos, removePendingSos } from "@/lib/sosQueue";
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
@@ -117,6 +118,7 @@ export default function HardwareSosListener() {
         detail: { status: "sending", key: detail, deviceIdentifier: getPatrolDeviceInfo().deviceIdentifier },
       }));
       navigator.vibrate?.([160, 60, 160]);
+      if (!detail.sosEventId) detail.sosEventId = newSosEventId();
       void createSosAlert(user?.id ?? null, detail)
         .then(() => {
           lastAlertAt.current = Date.now();
@@ -129,6 +131,7 @@ export default function HardwareSosListener() {
         })
         .catch((error) => {
           console.error("[HardwareSos] Failed to send alert " + JSON.stringify(error));
+          if (detail.sosEventId) queuePendingSos({ sosEventId: detail.sosEventId, key: detail as unknown as Record<string, unknown> });
           window.dispatchEvent(new CustomEvent("mxpatrol:sos-feedback", {
             detail: { status: "error", key: detail, deviceIdentifier: getPatrolDeviceInfo().deviceIdentifier },
           }));
@@ -140,7 +143,13 @@ export default function HardwareSosListener() {
     };
 
     window.addEventListener("mxpatrolHardwareKey", handleHardwareKey);
+    const flush = () => { void flushPendingSos(user?.id ?? null); };
+    window.addEventListener("online", flush);
+    const flushTimer = window.setInterval(flush, 30_000);
+    flush();
     return () => {
+      window.removeEventListener("online", flush);
+      window.clearInterval(flushTimer);
       window.removeEventListener("mxpatrolHardwareKey", handleHardwareKey);
       if (diagnosticTimer.current) clearTimeout(diagnosticTimer.current);
     };
@@ -201,8 +210,9 @@ async function createSosAlert(userId: string | null, key: HardwareKeyDetail) {
   }
 
   {
-    const payload = { device_identifier: deviceInfo.deviceIdentifier, gps, key, sos_event_id: key.sosEventId }; const auth = await signSecureDevicePayload("device-sos", deviceInfo.deviceIdentifier, payload); if (!auth) throw new Error("Device authorization unavailable"); const { data, error } = await supabase.functions.invoke("device-sos", {
-      body: { ...payload, auth },
+    const payload = { device_identifier: deviceInfo.deviceIdentifier, gps, key, sos_event_id: key.sosEventId }; const auth = await signSecureDevicePayload("device-sos", deviceInfo.deviceIdentifier, payload);
+    const { data, error } = await supabase.functions.invoke("device-sos", {
+      body: auth ? { ...payload, auth } : payload,
     });
     if (error) throw error;
     if (!data?.ok) throw new Error(data?.error || "SOS alert failed");
@@ -213,6 +223,19 @@ async function createSosAlert(userId: string | null, key: HardwareKeyDetail) {
       gps,
     });
     return;
+  }
+}
+
+/** Resend SOS alerts that failed while offline, reusing their emergency reference. */
+export async function flushPendingSos(userId: string | null) {
+  for (const pending of readPendingSos()) {
+    try {
+      await createSosAlert(userId, pending.key as unknown as HardwareKeyDetail);
+      removePendingSos(pending.sosEventId);
+      toast.success("Queued SOS alert delivered to the control room");
+    } catch {
+      queuePendingSos({ sosEventId: pending.sosEventId, key: pending.key });
+    }
   }
 }
 

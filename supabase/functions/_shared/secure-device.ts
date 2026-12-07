@@ -126,4 +126,19 @@ async function logDeviceSecurityEvent(serviceClient: any, device: Record<string,
   }
 }
 export async function hashSecureDevicePayload(payload: unknown): Promise<string> { const bytes = new TextEncoder().encode(JSON.stringify(payload) ?? "null"); const digest = await crypto.subtle.digest("SHA-256", bytes); return btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""); }
-export async function verifyStrictDeviceRequest(input: VerifyInput & { payload: unknown }) { if (!input.device?.public_key || !input.auth) return { ok: false, required: true, code: "DEVICE_AUTH_REQUIRED", message: "Registered device key and authorization required" }; const expectedHash = await hashSecureDevicePayload(input.payload); if (input.auth.payload_hash !== expectedHash) return { ok: false, required: true, code: "DEVICE_PAYLOAD_MISMATCH", message: "Request payload verification failed" }; return verifySecureDeviceRequest(input); }
+export type DeviceVerification = { ok: boolean; required: boolean; legacy?: boolean; code?: string; message?: string };
+export async function verifyStrictDeviceRequest(input: VerifyInput & { payload: unknown }): Promise<DeviceVerification> {
+  const device = input.device;
+  // Legacy compatibility: devices without a registered key (current APK) keep working until the coordinated upgrade,
+  // but a disabled or revoked device can never use this path to act.
+  if (!device?.public_key && !device?.secure_mode_enabled) {
+    if (["revoked", "disabled"].includes(String(device?.secure_mode_status)) || device?.pairing_status === "revoked") {
+      return { ok: false, required: false, code: "DEVICE_REVOKED", message: "Device is disabled" };
+    }
+    return { ok: true, required: false, legacy: true };
+  }
+  if (!device?.public_key || !input.auth) return { ok: false, required: true, code: "DEVICE_AUTH_REQUIRED", message: "Registered device key and authorization required" };
+  const expectedHash = await hashSecureDevicePayload(input.payload);
+  if (input.auth.payload_hash !== expectedHash) return { ok: false, required: true, code: "DEVICE_PAYLOAD_MISMATCH", message: "Request payload verification failed" };
+  return verifySecureDeviceRequest(input);
+}

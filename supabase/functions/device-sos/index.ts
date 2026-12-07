@@ -58,6 +58,17 @@ Deno.serve(async (req) => {
           .maybeSingle()
       : { data: null };
 
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const sosEventId = typeof body.sos_event_id === "string" && UUID_RE.test(body.sos_event_id) ? body.sos_event_id.toLowerCase() : null;
+    if (body.sos_event_id != null && !sosEventId) return respond(false, { error: "Invalid sos_event_id" }, 400);
+
+    const findExisting = async () => sosEventId
+      ? (await serviceClient.from("alerts").select("id, company_id, site_id, session_id, type, severity, created_at")
+          .eq("company_id", device.company_id).eq("device_identifier", device.device_identifier).eq("sos_event_id", sosEventId).maybeSingle()).data
+      : null;
+    const existing = await findExisting();
+    if (existing) return respond(true, { alert: existing, incident: null, duplicate: true });
+
     const companyName = company?.name ?? "Unknown company";
     const siteName = site?.name ?? device.site_location ?? "Unassigned site";
 
@@ -110,6 +121,7 @@ Deno.serve(async (req) => {
       `Hardware: ${keyName}${keyCode != null ? ` (${keyCode})` : ""}`,
       `Hold: ${durationMs != null ? Math.round(durationMs) : "n/a"}ms`,
       `Timestamp: ${triggeredAt}`,
+      ...(sosEventId ? [`Emergency ref: ${sosEventId}`] : []),
     ].join(" | ");
 
     const { data: alert, error: alertError } = await serviceClient
@@ -127,10 +139,16 @@ Deno.serve(async (req) => {
         type: "panic_button",
         severity: "critical",
         message: fullDetails,
+        ...(sosEventId ? { sos_event_id: sosEventId } : {}),
       })
       .select("id, company_id, site_id, session_id, type, severity, created_at")
       .single();
 
+    if (alertError?.code === "23505" && sosEventId) {
+      // A concurrent retry already created this emergency; return it without a second incident.
+      const raced = await findExisting();
+      if (raced) return respond(true, { alert: raced, incident: null, duplicate: true });
+    }
     if (alertError) throw alertError;
 
     const { data: incident, error: incidentError } = await serviceClient

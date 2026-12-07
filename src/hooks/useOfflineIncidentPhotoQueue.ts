@@ -123,8 +123,7 @@ export function useOfflineIncidentPhotoQueue() {
             sos_event_id: photo.sos_event_id,
         };
 const auth = await signSecureDevicePayload("device-incident-photo", photo.device_identifier, payload);
-if (!auth) throw new Error("Device authorization unavailable");
-const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: { ...payload, auth } });
+const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: auth ? { ...payload, auth } : payload });
         if (error) throw error;
         if (!data?.ok) throw new Error(data?.error || "Field media sync failed");
 

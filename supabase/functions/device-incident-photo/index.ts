@@ -34,6 +34,7 @@ const BodySchema = z.object({
     .optional()
     .nullable(),
   captured_at: z.string().datetime(),
+  sos_event_id: z.string().uuid().optional(),
 });
 
 Deno.serve(async (req) => {
@@ -45,7 +46,7 @@ Deno.serve(async (req) => {
     const parsed = BodySchema.safeParse(raw);
     if (!parsed.success) return fail("Invalid request body", 400, parsed.error.flatten());
 
-    const { device_identifier, media_type, photo_base64, audio_base64, content_type, filename, duration_ms, gps, captured_at } = parsed.data;
+    const { device_identifier, media_type, photo_base64, audio_base64, content_type, filename, duration_ms, gps, captured_at, sos_event_id } = parsed.data;
     const serviceClient = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -120,6 +121,7 @@ const encodedMedia = media_type === "audio" ? audio_base64 : photo_base64;
         gps_lng: gps?.lng ?? null,
         gps_accuracy: gps?.accuracy ?? null,
         captured_at,
+        sos_event_id: sos_event_id ?? null,
         storage_path: storagePath,
         media_type,
         content_type: uploadContentType,

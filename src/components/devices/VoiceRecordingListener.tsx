@@ -133,8 +133,7 @@ export default function VoiceRecordingListener() {
 
       try {
         const auth = await signSecureDevicePayload("device-incident-photo", deviceInfo.deviceIdentifier, uploadPayload);
-if (!auth) throw new Error("Device authorization unavailable");
-const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: { ...uploadPayload, auth } });
+const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: auth ? { ...uploadPayload, auth } : uploadPayload });
         if (error) throw error;
         if (!data?.ok) throw new Error(data?.error || "Voice recording upload failed");
 

@@ -51,3 +51,22 @@ describe("device status polling", () => {
     expect(sosFn).not.toMatch(/status: sosLifecycleStatus\(row\)[^\n]*(acknowledged_by|resolved_by|resolution_note|message)/);
   });
 });
+
+describe("final privilege blockers", () => {
+  const m = readFileSync("supabase/migrations/20261207190000_signup_least_privilege_and_profile_insert_guard.sql", "utf8");
+  const sos = readFileSync("supabase/functions/device-sos/index.ts", "utf8");
+  it("new sign-ups get guard, never admin", () => {
+    expect(m).toMatch(/VALUES \(NEW\.id, 'guard'\)/);
+    expect(m).not.toMatch(/VALUES \(NEW\.id, 'admin'\)/);
+  });
+  it("profile company guard covers insert and update", () => {
+    expect(m).toMatch(/BEFORE INSERT OR UPDATE ON public\.profiles/);
+    expect(m).toMatch(/TG_OP = 'INSERT' AND NEW\.company_id IS NOT NULL/);
+  });
+  it("admins cannot change their own roles", () => {
+    expect(m).toMatch(/user_id <> auth\.uid\(\)[\s\S]*WITH CHECK[\s\S]*user_id <> auth\.uid\(\)/);
+  });
+  it("status polling requires a signed request", () => {
+    expect(sos).toMatch(/if \(!verification\.required\) return respond\(true, \{ status: "unknown"/);
+  });
+});

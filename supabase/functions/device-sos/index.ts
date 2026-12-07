@@ -51,6 +51,8 @@ Deno.serve(async (req) => {
     // Status poll from the RG360: only the device that raised the SOS can read its lifecycle state.
     if (body.action === "status") {
       if (!sosEventId) return respond(false, { error: "sos_event_id is required" }, 400);
+      // Status is only disclosed to a key-signed request; a device id + event UUID alone is not authentication.
+      if (!verification.required) return respond(true, { status: "unknown", signing_required: true });
       const { data: row, error: statusError } = await serviceClient.from("alerts").select("*")
         .eq("company_id", device.company_id).eq("device_identifier", device.device_identifier).eq("sos_event_id", sosEventId).maybeSingle();
       if (statusError) throw statusError;

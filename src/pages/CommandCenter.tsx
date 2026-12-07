@@ -143,6 +143,7 @@ export default function CommandCenter() {
   const [workspaceReturnMenu, setWorkspaceReturnMenu] = useState<string | null>(null);
   const [mapLayout, setMapLayout] = useState<MapPanelLayout>('compact');
   const [mapResizeSignal, setMapResizeSignal] = useState(0);
+  const [mobileDashboardView, setMobileDashboardView] = useState<'assistant' | 'operations'>('assistant');
   const [pendingConfirm, setPendingConfirm] = useState<null | { label: string; run: () => Promise<void> }>(null);
   const [workflow, setWorkflow] = useState<WorkflowState | null>(null);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
@@ -1018,8 +1019,9 @@ export default function CommandCenter() {
               <span className='font-mono text-slate-400'>{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
             </div>
           </header>
+          {!bulkRegistrationOpen && <nav className="mx-mobile-dashboard-nav" aria-label="Dashboard view"><button type="button" aria-pressed={mobileDashboardView === "assistant"} onClick={() => { setMobileDashboardView("assistant"); setMapPanelLayout("compact"); }}>AI Assistant</button><button type="button" aria-pressed={mobileDashboardView === "operations"} onClick={() => { setMobileDashboardView("operations"); setMapResizeSignal((current) => current + 1); }}>Live Operations &amp; Map</button></nav>}
 
-          <main className={'mx-command-zones grid min-h-0 flex-1 gap-4 ' + (bulkRegistrationOpen ? 'mx-command-zones--bulk' : 'xl:grid-cols-[minmax(22rem,27rem)_minmax(22rem,1fr)_minmax(20rem,25rem)]')}>
+          <main data-mobile-view={bulkRegistrationOpen ? "bulk" : mobileDashboardView} className={'mx-command-zones grid min-h-0 flex-1 gap-4 ' + (bulkRegistrationOpen ? 'mx-command-zones--bulk' : 'xl:grid-cols-[minmax(22rem,27rem)_minmax(22rem,1fr)_minmax(20rem,25rem)]')}>
             <section className={(assistantExpanded ? 'mx-ai-assistant-expanded ' : '') + 'mx-ai-assistant mx-command-left flex h-[calc(100vh-7.5rem)] min-h-0 flex-col overflow-hidden'} data-layout={assistantLayout}>
               <div className='shrink-0 border-b border-white/10 px-4 py-3'>
                 <div className='flex items-start justify-between gap-3'>

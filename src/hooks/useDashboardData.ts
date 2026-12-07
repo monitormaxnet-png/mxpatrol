@@ -3,6 +3,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEffect } from "react";
 import type { Tables } from "@/integrations/supabase/types";
+import { useCompanyId } from "@/hooks/usePatrolScanData";
+import { usePlatformAdmin } from "@/hooks/usePlatformAdmin";
+import { allDashboardRefreshQueryKeys, realtimeQueryKeys } from "@/lib/dashboardRefresh";
 
 export function useGuards() {
   const { user } = useAuth();
@@ -136,56 +139,55 @@ export function useAIInsights() {
   });
 }
 
-// Realtime subscriptions — invalidate queries on changes
 export function useRealtimeSubscriptions() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const userId = user?.id;
+  const { data: companyId, isLoading: companyLoading, isError: companyError } = useCompanyId();
+  const { isPlatformAdmin, isLoading: platformLoading } = usePlatformAdmin();
 
   useEffect(() => {
-    const channel = supabase
-      .channel("dashboard-realtime")
-      .on("postgres_changes", { event: "*", schema: "public", table: "alerts" }, (payload) => {
-        const alert = payload.new as { type?: string; severity?: string; id?: string };
-        if (alert?.type === "panic_button") console.info("[Realtime] SOS alert received", payload.new);
-        queryClient.invalidateQueries({ queryKey: ["alerts"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "scan_logs" }, (payload) => {
-        console.info("[Realtime] scan_logs event received", payload.new);
-        queryClient.invalidateQueries({ queryKey: ["scan_logs"] });
-        queryClient.invalidateQueries({ queryKey: ["live_patrol_scans"] });
-        queryClient.invalidateQueries({ queryKey: ["session_scan_logs"] });
-        queryClient.invalidateQueries({ queryKey: ["pending_unregistered_checkpoints"] });
-        queryClient.invalidateQueries({ queryKey: ["pending_nfc_tags_count"] });
-        queryClient.invalidateQueries({ queryKey: ["patrol_scans_today"] });
-        queryClient.invalidateQueries({ queryKey: ["dashboard_scan_count_today"] });
-        queryClient.invalidateQueries({ queryKey: ["device_trails"] });
-        queryClient.invalidateQueries({ queryKey: ["scan_map_events"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "incidents" }, () => {
-        queryClient.invalidateQueries({ queryKey: ["incidents"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "patrols" }, () => {
-        queryClient.invalidateQueries({ queryKey: ["patrols"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "guards" }, () => {
-        queryClient.invalidateQueries({ queryKey: ["guards"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "devices" }, () => {
-        queryClient.invalidateQueries({ queryKey: ["devices"] });
-        queryClient.invalidateQueries({ queryKey: ["device_positions"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "pending_nfc_tags" }, () => {
-        queryClient.invalidateQueries({ queryKey: ["pending_nfc_tags"] });
-        queryClient.invalidateQueries({ queryKey: ["pending_nfc_tags_count"] });
-        queryClient.invalidateQueries({ queryKey: ["pending_unregistered_checkpoints"] });
-      })
-      .on("postgres_changes", { event: "*", schema: "public", table: "checkpoints" }, () => {
-        queryClient.invalidateQueries({ queryKey: ["checkpoints"] });
-      })
-      .subscribe();
+    if (!userId || companyLoading || platformLoading || companyError || (!companyId && !isPlatformAdmin)) return;
+
+    const pending = new Set<string>();
+    let timer: number | null = null;
+    let subscribed = false;
+    const flush = () => {
+      timer = null;
+      for (const key of pending) void queryClient.invalidateQueries({ queryKey: [key] });
+      pending.clear();
+    };
+    const queue = (keys: string[]) => {
+      for (const key of keys) pending.add(key);
+      if (timer === null) timer = window.setTimeout(flush, 200);
+    };
+    const refreshVisible = () => {
+      if (document.visibilityState !== "visible" || !navigator.onLine) return;
+      if (!subscribed) supabase.realtime.connect();
+      queue(allDashboardRefreshQueryKeys);
+    };
+
+    let channel = supabase.channel(`dashboard-realtime-${userId}`);
+    for (const table of Object.keys(realtimeQueryKeys)) {
+      const filter = companyId ? { filter: `company_id=eq.${companyId}` } : {};
+      channel = channel.on("postgres_changes", { event: "*", schema: "public", table, ...filter }, () => queue(realtimeQueryKeys[table]));
+    }
+    channel.subscribe((status) => {
+      subscribed = status === "SUBSCRIBED";
+      if (subscribed) refreshVisible();
+    });
+
+    window.addEventListener("online", refreshVisible);
+    document.addEventListener("visibilitychange", refreshVisible);
+    const interval = window.setInterval(refreshVisible, 30_000);
 
     return () => {
-      supabase.removeChannel(channel);
+      window.clearInterval(interval);
+      if (timer !== null) window.clearTimeout(timer);
+      window.removeEventListener("online", refreshVisible);
+      document.removeEventListener("visibilitychange", refreshVisible);
+      void supabase.removeChannel(channel);
     };
-  }, [queryClient]);
+  }, [companyError, companyId, companyLoading, isPlatformAdmin, platformLoading, queryClient, userId]);
 }
 

@@ -230,7 +230,7 @@ const LiveMap = ({
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
     const map = L.map(mapContainerRef.current, { center: [0, 0], zoom: 2, scrollWheelZoom: true, zoomControl: true });
-    L.tileLayer("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &amp; <a href="https://carto.com/">CARTO</a>' }).addTo(map);
+    L.tileLayer("https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=" + encodeURIComponent(import.meta.env.VITE_CARTO_BASEMAP_KEY || ""), { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &amp; <a href="https://carto.com/">CARTO</a>' }).addTo(map);
     mapRef.current = map;
     const deviceMarkers = deviceMarkersRef.current;
     return () => {

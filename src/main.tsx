@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { Capacitor } from "@capacitor/core";
 import App from "./App.tsx";
+import { startPwaUpdates } from "./lib/pwaUpdates";
 import "./index.css";
 
 const isNativeAndroid =
@@ -84,5 +85,7 @@ if (!isNativeAndroid && (isPreviewHost || isInIframe)) {
     });
   }
 }
+
+if (import.meta.env.PROD && !isNativeAndroid && !isPreviewHost && !isInIframe) startPwaUpdates();
 
 createRoot(document.getElementById("root")!).render(<App />);

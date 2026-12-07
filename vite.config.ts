@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => {
             importScripts: ["sw-lifecycle.js"],
             globPatterns: ["**/*.{js,css,html,ico,png,svg,webp,woff2}"],
             runtimeCaching: [{
-              urlPattern: ({ request, url }) => request.mode === "navigate" && url.origin === (globalThis as unknown as { location: Location }).location.origin && !url.pathname.startsWith("/~oauth"),
+              urlPattern: ({ request, url }) => request.mode === "navigate" && url.origin === (globalThis as unknown as { location: { origin: string } }).location.origin && !url.pathname.startsWith("/~oauth"),
               handler: "NetworkFirst",
               options: {
                 cacheName: "mxpatrol-pages",

@@ -46,7 +46,7 @@ export default defineConfig(({ mode }) => {
           "</head>",
           `<meta name="mx-patrol-version" content="${version}" /></head>`,
         ),
-        generateBundle() {
+        generateBundle(this: { emitFile: (file: { type: "asset"; fileName: string; source: string }) => string }) {
           this.emitFile({ type: "asset", fileName: "app-version.json", source: JSON.stringify({ version }) });
         },
       },
@@ -60,7 +60,7 @@ export default defineConfig(({ mode }) => {
             importScripts: ["sw-lifecycle.js"],
             globPatterns: ["**/*.{js,css,html,ico,png,svg,webp,woff2}"],
             runtimeCaching: [{
-              urlPattern: ({ request, url }) => request.mode === "navigate" && url.origin === self.location.origin && !url.pathname.startsWith("/~oauth"),
+              urlPattern: ({ request, url }) => request.mode === "navigate" && url.origin === (globalThis as unknown as { location: Location }).location.origin && !url.pathname.startsWith("/~oauth"),
               handler: "NetworkFirst",
               options: {
                 cacheName: "mxpatrol-pages",

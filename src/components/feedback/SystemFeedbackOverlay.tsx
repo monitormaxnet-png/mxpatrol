@@ -220,8 +220,10 @@ export default function SystemFeedbackOverlay() {
       setSosNotice((notice) => (notice ? { ...notice, resolved: true } : notice));
       window.setTimeout(() => setSosNotice(null), 400);
     };
+    const onAcknowledged = () => stopSosSiren();
     window.addEventListener("mxpatrol:sos-resolved", onResolved);
-    return () => window.removeEventListener("mxpatrol:sos-resolved", onResolved);
+    window.addEventListener("mxpatrol:sos-acknowledged", onAcknowledged);
+    return () => { window.removeEventListener("mxpatrol:sos-resolved", onResolved); window.removeEventListener("mxpatrol:sos-acknowledged", onAcknowledged); };
   }, [sosNotice?.id]);
 
   useEffect(() => {
@@ -234,6 +236,7 @@ export default function SystemFeedbackOverlay() {
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "alerts" }, (payload) => {
         const alert = payload.new as any;
+        if (alert?.type === "panic_button" && alert?.acknowledged_at && !alert?.is_read) stopSosSiren();
         if (alert?.type === "panic_button" && alert?.is_read && alert?.id === sosNotice?.id) {
           stopSosSiren();
           setSosNotice((notice) => (notice ? { ...notice, resolved: true } : notice));

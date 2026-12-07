@@ -1,5 +1,6 @@
 import { signSecureDevicePayload } from "@/lib/secureDevice";
-import { newSosEventId, queuePendingSos, readPendingSos, removePendingSos } from "@/lib/sosQueue";
+import { newSosEventId, queuePendingSos, readPendingSos, readTrackedSos, removePendingSos, trackSos, untrackSos } from "@/lib/sosQueue";
+import { deviceSosLabel, type DeviceSosFeedback } from "@/lib/sosStatus";
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
@@ -63,6 +64,21 @@ export default function HardwareSosListener() {
   const sending = useRef(false);
   const diagnosticTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [diagnostic, setDiagnostic] = useState<HardwareKeyDiagnostic | null>(null);
+  const [sosBanner, setSosBanner] = useState<DeviceSosFeedback | null>(null);
+
+  useEffect(() => {
+    const onFeedback = (event: Event) => {
+      const status = (event as CustomEvent<{ status?: DeviceSosFeedback }>).detail?.status;
+      if (status && status in deviceSosLabel) setSosBanner(status);
+    };
+    window.addEventListener("mxpatrol:sos-feedback", onFeedback);
+    return () => window.removeEventListener("mxpatrol:sos-feedback", onFeedback);
+  }, []);
+  useEffect(() => {
+    if (sosBanner !== "resolved") return;
+    const t = setTimeout(() => setSosBanner(null), 15_000);
+    return () => clearTimeout(t);
+  }, [sosBanner]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
@@ -121,6 +137,7 @@ export default function HardwareSosListener() {
       if (!detail.sosEventId) detail.sosEventId = newSosEventId();
       void createSosAlert(user?.id ?? null, detail)
         .then(() => {
+          if (detail.sosEventId) trackSos(detail.sosEventId, "sent");
           lastAlertAt.current = Date.now();
           showDiagnostic(detail, "sent");
           window.dispatchEvent(new CustomEvent("mxpatrol:sos-feedback", {
@@ -131,11 +148,20 @@ export default function HardwareSosListener() {
         })
         .catch((error) => {
           console.error("[HardwareSos] Failed to send alert " + JSON.stringify(error));
-          if (detail.sosEventId) queuePendingSos({ sosEventId: detail.sosEventId, key: detail as unknown as Record<string, unknown> });
+          let saved = false;
+          try {
+            if (detail.sosEventId) { queuePendingSos({ sosEventId: detail.sosEventId, key: detail as unknown as Record<string, unknown>, lastError: describeSosError(error) }); saved = true; }
+          } catch (storageError) {
+            console.error("[HardwareSos] Could not save SOS for retry", storageError);
+          }
+          // Offline with the SOS saved: PENDING SYNC. Online rejection or storage failure: clear failure.
+          const status: DeviceSosFeedback = saved && !navigator.onLine ? "pending_sync" : "error";
           window.dispatchEvent(new CustomEvent("mxpatrol:sos-feedback", {
-            detail: { status: "error", key: detail, deviceIdentifier: getPatrolDeviceInfo().deviceIdentifier },
+            detail: { status, key: detail, deviceIdentifier: getPatrolDeviceInfo().deviceIdentifier, error: describeSosError(error) },
           }));
-          toast.error("SOS could not be sent. Call your supervisor now.", { duration: 10_000 });
+          navigator.vibrate?.([600, 200, 600, 200, 600]);
+          if (status === "pending_sync") toast.warning("No signal. SOS saved and will send automatically. Call your supervisor if you can.", { duration: 12_000 });
+          else toast.error(`SOS could not be sent${saved ? " (retrying automatically)" : ""}. Call your supervisor now.`, { duration: 12_000 });
         })
         .finally(() => {
           sending.current = false;
@@ -143,9 +169,9 @@ export default function HardwareSosListener() {
     };
 
     window.addEventListener("mxpatrolHardwareKey", handleHardwareKey);
-    const flush = () => { void flushPendingSos(user?.id ?? null); };
+    const flush = () => { void flushPendingSos(user?.id ?? null).then(() => pollSosStatus()); };
     window.addEventListener("online", flush);
-    const flushTimer = window.setInterval(flush, 30_000);
+    const flushTimer = window.setInterval(flush, 15_000);
     flush();
     return () => {
       window.removeEventListener("online", flush);
@@ -155,9 +181,23 @@ export default function HardwareSosListener() {
     };
   }, [user]);
 
-  if (!diagnostic) return null;
+  const banner = sosBanner ? (
+    <div role="status" aria-live="assertive" data-testid="rg360-sos-status"
+      className={`fixed left-1/2 top-4 z-[60] -translate-x-1/2 rounded-md border px-4 py-2 text-sm font-bold tracking-wide shadow-lg ${
+        sosBanner === "resolved" ? "border-emerald-500/60 bg-emerald-950/90 text-emerald-100"
+        : sosBanner === "acknowledged" ? "border-amber-500/60 bg-amber-950/90 text-amber-100"
+        : sosBanner === "pending_sync" ? "border-sky-500/60 bg-sky-950/90 text-sky-100"
+        : "border-red-500/60 bg-red-950/90 text-red-100"}`}>
+      {deviceSosLabel[sosBanner]}
+      <button type="button" aria-label="Hide SOS status" className="ml-3 text-xs opacity-70" onClick={() => setSosBanner(null)}>x</button>
+    </div>
+  ) : null;
+
+  if (!diagnostic) return banner;
 
   return (
+    <>
+    {banner}
     <div className="fixed bottom-4 left-4 z-50 max-w-[calc(100vw-2rem)] rounded-md border border-border bg-background/95 px-3 py-2 text-xs text-foreground shadow-lg backdrop-blur">
       <div className="font-semibold">RG360 key {diagnostic.status.replace("_", " ")}</div>
       <div>
@@ -168,6 +208,7 @@ export default function HardwareSosListener() {
         {diagnostic.device?.source ?? "n/a"}
       </div>
     </div>
+    </>
   );
 }
 
@@ -226,15 +267,44 @@ async function createSosAlert(userId: string | null, key: HardwareKeyDetail) {
   }
 }
 
-/** Resend SOS alerts that failed while offline, reusing their emergency reference. */
+function describeSosError(error: unknown) {
+  if (error instanceof Error) return error.message.slice(0, 200);
+  try { return JSON.stringify(error).slice(0, 200); } catch { return "unknown"; }
+}
+
+const emitSos = (status: DeviceSosFeedback) =>
+  window.dispatchEvent(new CustomEvent("mxpatrol:sos-feedback", { detail: { status, deviceIdentifier: getPatrolDeviceInfo().deviceIdentifier } }));
+
+/** Resend SOS alerts that failed while offline, reusing their emergency reference. Never drops an unsent SOS. */
 export async function flushPendingSos(userId: string | null) {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
   for (const pending of readPendingSos()) {
     try {
       await createSosAlert(userId, pending.key as unknown as HardwareKeyDetail);
       removePendingSos(pending.sosEventId);
+      trackSos(pending.sosEventId, "sent");
+      emitSos("sent");
       toast.success("Queued SOS alert delivered to the control room");
+    } catch (error) {
+      queuePendingSos({ sosEventId: pending.sosEventId, key: pending.key, lastError: describeSosError(error) });
+    }
+  }
+}
+
+/** Ask the server whether the control room acknowledged or resolved each sent SOS. */
+async function pollSosStatus() {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const deviceIdentifier = getPatrolDeviceInfo().deviceIdentifier;
+  for (const tracked of readTrackedSos()) {
+    try {
+      const payload = { device_identifier: deviceIdentifier, action: "status", sos_event_id: tracked.sosEventId };
+      const auth = await signSecureDevicePayload("device-sos", deviceIdentifier, payload);
+      const { data, error } = await supabase.functions.invoke("device-sos", { body: auth ? { ...payload, auth } : payload });
+      if (error || !data?.ok) continue;
+      if (data.status === "resolved") { untrackSos(tracked.sosEventId); emitSos("resolved"); navigator.vibrate?.([120, 60, 120]); }
+      else if (data.status === "acknowledged" && tracked.status !== "acknowledged") { trackSos(tracked.sosEventId, "acknowledged"); emitSos("acknowledged"); navigator.vibrate?.([300]); }
     } catch {
-      queuePendingSos({ sosEventId: pending.sosEventId, key: pending.key });
+      // Status feedback is best-effort; the SOS itself is already recorded.
     }
   }
 }

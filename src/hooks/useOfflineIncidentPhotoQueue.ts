@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 export type QueuedIncidentPhoto = {
   sos_event_id?: string;
+  client_media_id?: string;
   id: string;
   device_identifier: string;
   media_type?: "photo" | "audio";
@@ -83,8 +84,9 @@ export function useOfflineIncidentPhotoQueue() {
     }
   }, []);
 
-  const enqueue = useCallback(async (photo: Omit<QueuedIncidentPhoto, "id">) => {
-    const entry: QueuedIncidentPhoto = { ...photo, id: crypto.randomUUID() };
+  // A stable id (the native recording file) makes re-delivery after a restart overwrite, not duplicate, the queued item.
+  const enqueue = useCallback(async (photo: Omit<QueuedIncidentPhoto, "id">, stableId?: string) => {
+    const entry: QueuedIncidentPhoto = { ...photo, id: stableId || crypto.randomUUID() };
     try {
       await idbPut(entry);
       await refreshCount();
@@ -121,6 +123,7 @@ export function useOfflineIncidentPhotoQueue() {
               : null,
             captured_at: photo.captured_at,
             sos_event_id: photo.sos_event_id,
+            ...(photo.client_media_id ? { client_media_id: photo.client_media_id } : {}),
         };
 const auth = await signSecureDevicePayload("device-incident-photo", photo.device_identifier, payload);
 const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: auth ? { ...payload, auth } : payload });

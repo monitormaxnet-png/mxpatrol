@@ -17,7 +17,18 @@ type VoiceRecordingDetail = {
   contentType?: string;
   filename?: string;
   reason?: string;
+  nativeFile?: string;
 };
+
+/** Tell the RG360 the recording is durably stored (uploaded or in the offline queue) so it may delete its copy. */
+export function ackNativeVoiceRecording(nativeFile?: string) {
+  if (!nativeFile) return;
+  try {
+    (window as unknown as { MxPatrolNative?: { ackVoiceRecording?: (f: string) => void } }).MxPatrolNative?.ackVoiceRecording?.(nativeFile);
+  } catch (error) {
+    console.warn("[VoiceRecording] native ack failed", error);
+  }
+}
 
 function parseVoiceRecordingEvent(event: Event): VoiceRecordingDetail | null {
   const raw = (event as CustomEvent<VoiceRecordingDetail>).detail;
@@ -129,6 +140,7 @@ export default function VoiceRecordingListener() {
         gps,
         captured_at: capturedAt,
           sos_event_id: detail.sosEventId,
+        ...(detail.nativeFile ? { client_media_id: detail.nativeFile } : {}),
       };
 
       try {
@@ -136,6 +148,7 @@ export default function VoiceRecordingListener() {
 const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: auth ? { ...uploadPayload, auth } : uploadPayload });
         if (error) throw error;
         if (!data?.ok) throw new Error(data?.error || "Voice recording upload failed");
+        ackNativeVoiceRecording(detail.nativeFile);
 
         window.dispatchEvent(new CustomEvent("mxpatrol:voice-feedback", {
           detail: {
@@ -163,7 +176,9 @@ const { data, error } = await supabase.functions.invoke("device-incident-photo",
           gps_accuracy: gps?.accuracy ?? null,
           captured_at: capturedAt,
           sos_event_id: detail.sosEventId,
-        });
+          client_media_id: detail.nativeFile,
+        }, detail.nativeFile);
+        ackNativeVoiceRecording(detail.nativeFile);
         window.dispatchEvent(new CustomEvent("mxpatrol:voice-feedback", {
           detail: {
             id: `queued-voice-${detail.capturedAtMs}`,

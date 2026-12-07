@@ -9,6 +9,7 @@ const encoder = new TextEncoder();
 const MAX_SKEW_MS = 5 * 60 * 1000;
 
 export async function verifySecureDeviceRequest({ serviceClient, device, auth, action }: VerifyInput) {
+  // Anti-downgrade: once a key is registered, unsigned requests are always rejected.
   if (!device?.secure_mode_enabled && !device?.public_key) return { ok: true, required: false };
 
   const fail = async (code: string, message: string, metadata: Record<string, unknown> = {}) => {

@@ -1,4 +1,5 @@
 // Canonical management write service.
+import { normalizeResolutionNote, sosControlDenial } from "./sos-lifecycle.ts";
 // Used by BOTH assistants:
 //  - Web Management AI  -> supabase/functions/management-actions (edge function)
 //  - WhatsApp Management AI -> supabase/functions/whatsapp-webhook/lib/flows.ts
@@ -35,7 +36,8 @@ export type ManagementActionName =
   | "create_whatsapp_authorization"
   | "list_whatsapp_authorizations"
   | "revoke_whatsapp_authorization"
-  | "resolve_sos_alert";
+  | "resolve_sos_alert"
+  | "acknowledge_sos_alert";
 
 export type ManagementResult = {
   ok: true;
@@ -1145,15 +1147,16 @@ export async function revokeWhatsAppAuthorization(client: SupabaseClient, actor:
 }
 
 
-export async function resolveSosAlert(client: SupabaseClient, actor: ManagementActor, input: Record<string, unknown>): Promise<ManagementResult> {
+async function loadControllableSos(client: SupabaseClient, actor: ManagementActor, input: Record<string, unknown>) {
   assertCanManage(actor);
   const alertId = text(input.alert_id ?? input.id, "SOS alert", { min: 8, max: 80 });
   const requestedSiteId = typeof input.site_id === "string" ? input.site_id.trim() : "";
   const requestedSite = requestedSiteId ? await resolveSite(client, actor, requestedSiteId) : null;
 
+  // Company membership comes from the actor's current profile; the alert must belong to that company.
   const { data: alert, error: findError } = await client
     .from("alerts")
-    .select("id, company_id, site_id, type, is_read, message, created_at, resolved_at, resolved_by, resolved_source")
+    .select("*")
     .eq("id", alertId)
     .eq("company_id", actor.company_id)
     .eq("type", "panic_button")
@@ -1161,12 +1164,45 @@ export async function resolveSosAlert(client: SupabaseClient, actor: ManagementA
 
   if (findError) throw new ManagementActionError(findError.message, 500);
   if (!alert?.id) throw new ManagementActionError("SOS alert was not found for this company/site", 404);
+  const denial = sosControlDenial(actor, alert.company_id);
+  if (denial) throw new ManagementActionError(denial, 403);
   if (requestedSite && alert.site_id !== requestedSite.id) {
     throw new ManagementActionError("SOS alert belongs to another site", 403);
   }
   if (!requestedSite && actor.allowed_site_ids?.length && (!alert.site_id || !actor.allowed_site_ids.includes(alert.site_id))) {
     throw new ManagementActionError("You do not have access to that SOS alert site", 403);
   }
+  return { alert: alert as Record<string, any>, requestedSite };
+}
+
+export async function acknowledgeSosAlert(client: SupabaseClient, actor: ManagementActor, input: Record<string, unknown>): Promise<ManagementResult> {
+  const { alert } = await loadControllableSos(client, actor, input);
+  if (alert.is_read || alert.resolved_at) {
+    return { ok: true, action: "acknowledge_sos_alert", duplicate: true, record: { id: alert.id, acknowledged_at: alert.acknowledged_at ?? null, acknowledged_by: alert.acknowledged_by ?? null }, summary: "SOS alert is already resolved." };
+  }
+  if (alert.acknowledged_at) {
+    return { ok: true, action: "acknowledge_sos_alert", duplicate: true, record: { id: alert.id, acknowledged_at: alert.acknowledged_at, acknowledged_by: alert.acknowledged_by ?? null }, summary: "SOS alert was already acknowledged." };
+  }
+  const acknowledgedAt = new Date().toISOString();
+  // Acknowledgement never resolves: is_read stays false. The is(null) guard keeps the first controller on record.
+  const update = await client
+    .from("alerts")
+    .update({ acknowledged_at: acknowledgedAt, acknowledged_by: actor.user_id ?? null })
+    .eq("id", alert.id)
+    .eq("company_id", actor.company_id)
+    .eq("type", "panic_button")
+    .is("acknowledged_at", null)
+    .select("id, acknowledged_at, acknowledged_by")
+    .maybeSingle();
+  if (update.error) throw new ManagementActionError(update.error.message, 500);
+  const record = (update.data ?? { id: alert.id, acknowledged_at: acknowledgedAt, acknowledged_by: actor.user_id ?? null }) as Record<string, unknown>;
+  return { ok: true, action: "acknowledge_sos_alert", duplicate: !update.data, record, summary: "SOS alert acknowledged. The emergency stays open until resolved." };
+}
+
+export async function resolveSosAlert(client: SupabaseClient, actor: ManagementActor, input: Record<string, unknown>): Promise<ManagementResult> {
+  assertCanManage(actor);
+  const { alert, requestedSite } = await loadControllableSos(client, actor, input);
+  const resolutionNote = normalizeResolutionNote(input.resolution_note ?? input.note);
 
   const resolvedAt = new Date().toISOString();
   const resolvedSource = String(input.resolved_source ?? "management_action").slice(0, 80);
@@ -1175,7 +1211,13 @@ export async function resolveSosAlert(client: SupabaseClient, actor: ManagementA
     resolved_at: resolvedAt,
     resolved_by: actor.user_id ?? null,
     resolved_source: resolvedSource,
+    resolution_note: resolutionNote,
+    ...(alert.acknowledged_at ? {} : { acknowledged_at: resolvedAt, acknowledged_by: actor.user_id ?? null }),
   };
+
+  if (alert.is_read || alert.resolved_at) {
+    return { ok: true, action: "resolve_sos_alert", duplicate: true, record: { id: alert.id, site_id: alert.site_id ?? null, is_read: true, resolved_at: alert.resolved_at ?? null, resolved_by: alert.resolved_by ?? null, resolution_note: alert.resolution_note ?? null }, summary: "SOS alert was already resolved." };
+  }
 
   let write = client
     .from("alerts")
@@ -1184,18 +1226,7 @@ export async function resolveSosAlert(client: SupabaseClient, actor: ManagementA
     .eq("company_id", actor.company_id)
     .eq("type", "panic_button");
   if (requestedSite) write = write.eq("site_id", requestedSite.id);
-  let update = await write.select("id, site_id, is_read, resolved_at, resolved_by, resolved_source").maybeSingle();
-
-  if (update.error && (update.error.code === "42703" || update.error.code === "PGRST204")) {
-    let fallback = client
-      .from("alerts")
-      .update({ is_read: true })
-      .eq("id", alert.id)
-      .eq("company_id", actor.company_id)
-      .eq("type", "panic_button");
-    if (requestedSite) fallback = fallback.eq("site_id", requestedSite.id);
-    update = await fallback.select("id, site_id, is_read").maybeSingle();
-  }
+  const update = await write.select("id, site_id, is_read, resolved_at, resolved_by, resolved_source").maybeSingle();
 
   if (update.error) throw new ManagementActionError(update.error.message, 500);
   if (!update.data) throw new ManagementActionError("SOS alert could not be resolved", 500);
@@ -1204,18 +1235,19 @@ export async function resolveSosAlert(client: SupabaseClient, actor: ManagementA
   return {
     ok: true,
     action: "resolve_sos_alert",
-    duplicate: Boolean(alert.is_read),
+    duplicate: false,
     record: {
       id: alert.id,
       site_id: record.site_id ?? alert.site_id ?? requestedSite?.id ?? null,
-      is_read: record.is_read ?? true,
+      is_read: true,
       resolved_at: record.resolved_at ?? resolvedAt,
       resolved_by: record.resolved_by ?? actor.user_id ?? null,
       resolved_source: record.resolved_source ?? resolvedSource,
+      resolution_note: resolutionNote,
       supervisor_user_id: actor.user_id ?? null,
       supervisor_guard_id: actor.guard_id ?? null,
     },
-    summary: alert.is_read ? "SOS alert was already resolved." : "SOS alert resolved.",
+    summary: "SOS alert resolved.",
   };
 }
 /* -------------------------------- dispatcher ------------------------------ */
@@ -1231,6 +1263,8 @@ export async function runManagementAction(
   switch (action) {
     case "resolve_sos_alert":
       return await resolveSosAlert(client, effectiveActor, input);
+    case "acknowledge_sos_alert":
+      return await acknowledgeSosAlert(client, effectiveActor, input);
     case "create_incident":
       return await createIncident(client, effectiveActor, input);
     case "register_device":

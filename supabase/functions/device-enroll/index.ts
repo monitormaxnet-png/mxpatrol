@@ -106,7 +106,7 @@ Deno.serve(async (req) => {
     // Check if device already exists
     const { data: existingDevice } = await serviceClient
       .from("devices")
-      .select("id")
+      .select("id, public_key")
       .eq("device_identifier", device_metadata.device_identifier)
       .eq("company_id", payload.tid)
       .maybeSingle();
@@ -124,11 +124,10 @@ Deno.serve(async (req) => {
           status: "online",
           enrolled_via: "qr",
           last_seen_at: new Date().toISOString(),
-          public_key: device_metadata.public_key || null,
-          public_key_algorithm: device_metadata.public_key_algorithm || null,
-          device_key_registered_at: device_metadata.public_key ? new Date().toISOString() : null,
-          secure_mode_enabled: Boolean(device_metadata.public_key),
-          secure_mode_status: device_metadata.public_key ? "active" : "not_configured",
+          // Anti-downgrade: a re-enrollment without a key never removes a registered key.
+          ...(device_metadata.public_key
+            ? { public_key: device_metadata.public_key, public_key_algorithm: device_metadata.public_key_algorithm || null, device_key_registered_at: new Date().toISOString(), secure_mode_enabled: true, secure_mode_status: "active" }
+            : existingDevice.public_key ? {} : { public_key: null, public_key_algorithm: null, device_key_registered_at: null, secure_mode_enabled: false, secure_mode_status: "not_configured" }),
           app_version: device_metadata.secure_device_state?.appVersion || null,
           app_package_name: device_metadata.secure_device_state?.packageName || null,
           app_signature_sha256: device_metadata.secure_device_state?.appSignatureSha256 || null,

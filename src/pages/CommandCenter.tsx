@@ -446,7 +446,7 @@ export default function CommandCenter() {
     },
   });
   const activeSosAlerts = useMemo(() => siteAlerts.filter((alert) => alert.type === 'panic_button' && !alert.is_read), [siteAlerts]);
-  const unacknowledgedSosAlerts = useMemo(() => activeSosAlerts.filter((alert) => !acknowledgedSosIds.has(alert.id)), [acknowledgedSosIds, activeSosAlerts]);
+  const unacknowledgedSosAlerts = useMemo(() => activeSosAlerts.filter((alert) => !(alert as { acknowledged_at?: string | null }).acknowledged_at && !acknowledgedSosIds.has(alert.id)), [acknowledgedSosIds, activeSosAlerts]);
 
   useEffect(() => {
     sosInitialLoadRef.current = false;

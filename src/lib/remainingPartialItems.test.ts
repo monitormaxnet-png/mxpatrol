@@ -12,8 +12,8 @@ describe("remaining partial item regressions", () => {
     expect(source).toMatch(/resolveSosAlert[\s\S]*assertCanManage\(actor\)/);
     expect(source).toMatch(/resolveSosAlert[\s\S]*\.eq\("company_id", actor\.company_id\)/);
     expect(source).toMatch(/resolveSosAlert[\s\S]*\.eq\("type", "panic_button"\)/);
-    expect(source).toMatch(/resolveSosAlert[\s\S]*resolveSite\(client, actor, requestedSiteId\)/);
-    expect(source).toMatch(/resolveSosAlert[\s\S]*SOS alert belongs to another site/);
+    expect(source).toMatch(/loadControllableSos[\s\S]*resolveSite\(client, actor, requestedSiteId\)/);
+    expect(source).toMatch(/loadControllableSos[\s\S]*SOS alert belongs to another site/);
     expect(source).toMatch(/resolveSosAlert[\s\S]*resolved_by: actor\.user_id \?\? null/);
     expect(source).toMatch(/resolveSosAlert[\s\S]*supervisor_user_id: actor\.user_id \?\? null/);
   });
@@ -50,8 +50,8 @@ describe("remaining partial item regressions", () => {
     expect(source).toContain("startSosSiren");
     expect(source).toContain("stopSosSiren");
     expect(source).toContain("seenSosIdsRef");
-    expect(source).toContain("resolveSosAlert(alert.id, alert.site_id ?? null)");
-    expect(source).toContain("Management access required");
+    expect(source).toContain("resolveSosAlert(alert.id, alert.site_id ?? null, note)");
+    expect(source).toContain("Administrator access required");
   });
 
   it("persists SOS alerts with site context and maps alert locations", () => {

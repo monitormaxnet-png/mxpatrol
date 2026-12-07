@@ -28,6 +28,7 @@ import android.util.SparseLongArray;
 import android.view.KeyEvent;
 import android.view.Surface;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebStorage;
 
 import androidx.annotation.NonNull;
@@ -87,6 +88,7 @@ public class MainActivity extends BridgeActivity {
 
         if (bridge != null && bridge.getWebView() != null) {
             bridge.getWebView().clearCache(true);
+            bridge.getWebView().addJavascriptInterface(new VoiceRecordingBridge(), "MxPatrolNative");
             voiceHandler.postDelayed(this::emitPendingVoiceRecordings, 5_000);
         }
     }
@@ -346,7 +348,8 @@ public class MainActivity extends BridgeActivity {
 
             File directory = new File(getCacheDir(), "voice-recordings");
             if (!directory.exists() && !directory.mkdirs()) throw new IOException("voice_cache_unavailable");
-            voiceRecordingFile = File.createTempFile("mxpatrol-voice-", ".m4a", directory);
+            // The SOS reference is kept in the filename so a recording recovered after a restart stays linked to its emergency.
+            voiceRecordingFile = File.createTempFile("mxpatrol-voice-" + (sosRecordingActive && sosEventId != null ? sosEventId : "none") + "-", ".m4a", directory);
 
             MediaRecorder recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
@@ -405,12 +408,14 @@ public class MainActivity extends BridgeActivity {
 
             byte[] bytes = readVoiceRecordingBytes(completedFile);
             String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
-            emitVoiceRecordingStatus("stopped", base64, durationMs, reason, completedSosEventId);
+            // The file is kept until the web layer confirms it was uploaded or durably queued (ackVoiceRecording).
+            emitVoiceRecordingStatus("stopped", base64, durationMs, reason, completedSosEventId, completedFile.getName());
         } catch (Exception error) {
             Log.w(TAG, "Voice recording stop failed", error);
-            emitVoiceRecordingError(durationMs < VOICE_RECORDING_MIN_MS ? "too_short" : "recording_stop_failed");
-        } finally {
-            deleteVoiceRecordingFile(completedFile);
+            boolean tooShort = durationMs < VOICE_RECORDING_MIN_MS;
+            emitVoiceRecordingError(tooShort ? "too_short" : "recording_stop_failed");
+            // Keep an interrupted SOS recording with data for recovery; discard only empty or too-short clips.
+            if (tooShort || completedFile == null || completedFile.length() == 0) deleteVoiceRecordingFile(completedFile);
         }
 
     }
@@ -452,8 +457,17 @@ public class MainActivity extends BridgeActivity {
         }, VOICE_RECORDING_DELETE_GRACE_MS);
     }
 
+    /** Called by the web layer once a recording is uploaded or saved in its offline queue. */
+    public class VoiceRecordingBridge {
+        @JavascriptInterface
+        public void ackVoiceRecording(String nativeFile) {
+            if (nativeFile == null || !nativeFile.matches("mxpatrol-voice-[A-Za-z0-9-]+\\.m4a")) return;
+            File file = new File(new File(getCacheDir(), "voice-recordings"), nativeFile);
+            voiceHandler.post(() -> deleteVoiceRecordingFile(file));
+        }
+    }
+
     private void deleteVoiceRecordingFile(File file) {
-        // Audio bytes are handed to the web layer (which queues offline), so the cache file is removed right away to prevent re-upload on restart.
         if (file != null && file.exists() && !file.delete()) {
             Log.w(TAG, "Failed to delete voice temp file: " + file.getAbsolutePath());
             scheduleVoiceRecordingDelete(file);
@@ -471,8 +485,12 @@ public class MainActivity extends BridgeActivity {
                 byte[] bytes = readVoiceRecordingBytes(file);
                 String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
                 long ageMs = Math.max(0, System.currentTimeMillis() - file.lastModified());
-                deleteVoiceRecordingFile(file);
-                emitVoiceRecordingStatus("stopped", base64, Math.min(ageMs, VOICE_RECORDING_MAX_MS), "recovered");
+                String name = file.getName();
+                String recoveredSosId = null;
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("^mxpatrol-voice-([0-9a-fA-F-]{36})-").matcher(name);
+                if (m.find()) recoveredSosId = m.group(1);
+                // Not deleted here: removed only after the web layer acknowledges durable storage.
+                emitVoiceRecordingStatus("stopped", base64, Math.min(ageMs, VOICE_RECORDING_MAX_MS), "recovered", recoveredSosId, name);
             } catch (Exception error) {
                 Log.w(TAG, "Failed to recover pending voice recording", error);
             }
@@ -487,11 +505,16 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void emitVoiceRecordingStatus(String status, String audioBase64, long durationMs, String reason, String eventId) {
+        emitVoiceRecordingStatus(status, audioBase64, durationMs, reason, eventId, null);
+    }
+
+    private void emitVoiceRecordingStatus(String status, String audioBase64, long durationMs, String reason, String eventId, String nativeFile) {
         if (bridge == null || bridge.getWebView() == null) return;
         try {
             JSONObject detail = new JSONObject();
             detail.put("schema", VOICE_RECORDING_SCHEMA);
             if (eventId != null) detail.put("sosEventId", eventId);
+            if (nativeFile != null) detail.put("nativeFile", nativeFile);
             detail.put("status", status);
             detail.put("capturedAtMs", System.currentTimeMillis());
             detail.put("durationMs", Math.min(durationMs, VOICE_RECORDING_MAX_MS));

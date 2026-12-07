@@ -44,6 +44,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useCheckpoints, useRealtimeSubscriptions } from "@/hooks/useDashboardData";
 import { realtimeStatusLabel, useRealtimeConnectionStatus } from "@/hooks/useRealtimeConnectionStatus";
 import { useSites } from "@/hooks/useSites";
+import { useUserRole } from "@/hooks/useUserRole";
+import { acknowledgeSosAlert, resolveSosAlert } from "@/lib/resolveSosAlert";
+import { sosLifecycleStatus } from "@/lib/sosStatus";
 
 type SosStatus = "active" | "acknowledged" | "dispatched" | "resolved" | "false_alarm";
 type Tone = "red" | "amber" | "green" | "blue" | "slate" | "purple";
@@ -292,7 +295,7 @@ const SosAlerts = () => {
         deviceName: device?.device_name || shortDevice(parsed.deviceIdentifier),
         guardName: alert.guards?.full_name || device?.guards?.full_name || "No guard assigned",
         location,
-        status: alert.is_read ? "resolved" : "active",
+        status: sosLifecycleStatus(alert as never) as SosStatus,
       };
     });
   }, [alerts, devices, scans]);
@@ -385,10 +388,23 @@ const SosAlerts = () => {
     return points;
   }, [checkpoints, selected]);
 
+  const { isAdmin } = useUserRole();
+  const ackMutation = useMutation({
+    mutationFn: async (item: DispatchSos) => { await acknowledgeSosAlert(item.alert.id, item.siteId); },
+    onSuccess: (_data, item) => {
+      queryClient.invalidateQueries({ queryKey: ["alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["sos_alerts_page"] });
+      window.dispatchEvent(new CustomEvent("mxpatrol:sos-acknowledged", { detail: { id: item.alert.id } }));
+      toast.success("SOS acknowledged. It stays open until resolved.");
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not acknowledge SOS alert"),
+  });
   const resolveMutation = useMutation({
     mutationFn: async (alertId: string) => {
-      const { error } = await supabase.from("alerts").update({ is_read: true }).eq("id", alertId);
-      if (error) throw error;
+      const item = dispatchAlerts.find((d) => d.alert.id === alertId);
+      const note = window.prompt("Resolution notes (what happened, action taken):", "");
+      if (note === null) throw new Error("cancelled");
+      await resolveSosAlert(alertId, item?.siteId ?? null, note);
     },
     onSuccess: (_data, alertId) => {
       queryClient.invalidateQueries({ queryKey: ["alerts"] });
@@ -396,7 +412,7 @@ const SosAlerts = () => {
       window.dispatchEvent(new CustomEvent("mxpatrol:sos-resolved", { detail: { id: alertId } }));
       toast.success("SOS alert resolved");
     },
-    onError: () => toast.error("Could not resolve SOS alert"),
+    onError: (error) => { if (error instanceof Error && error.message === "cancelled") return; toast.error(error instanceof Error ? error.message : "Could not resolve SOS alert"); },
   });
 
   const copyReference = async () => {
@@ -434,7 +450,7 @@ const SosAlerts = () => {
           </Select>
           <Select value={statusFilter} onValueChange={setStatusFilter}>
             <SelectTrigger><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="all">All Status</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="resolved">Resolved</SelectItem></SelectContent>
+            <SelectContent><SelectItem value="all">All Status</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="acknowledged">Acknowledged</SelectItem><SelectItem value="resolved">Resolved</SelectItem></SelectContent>
           </Select>
           <Select value={priorityFilter} onValueChange={setPriorityFilter}>
             <SelectTrigger><SelectValue /></SelectTrigger>
@@ -451,7 +467,7 @@ const SosAlerts = () => {
 
       <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
         <SosKpi title="Active SOS" value={activeCount} caption={activeCount ? "Critical response" : "All clear"} tone={activeCount ? "red" : "green"} icon={Siren} />
-        <SosKpi title="Acknowledged" value={acknowledgedCount} caption="Requires backend status fields" tone="amber" icon={BellRing} />
+        <SosKpi title="Acknowledged" value={acknowledgedCount} caption="Siren stopped, still open" tone="amber" icon={BellRing} />
         <SosKpi title="Resolved Today" value={resolvedToday} caption={`${resolvedCount} total resolved`} tone="green" icon={CheckCircle2} />
         <SosKpi title="Avg Response" value={avgResponse} caption="Based on resolved rows" tone="blue" icon={Clock} />
         <SosKpi title="False Alarms" value="-" caption="No false_alarm field yet" tone="slate" icon={Bell} />
@@ -461,7 +477,7 @@ const SosAlerts = () => {
       <section className="grid gap-4 xl:grid-cols-[minmax(280px,0.85fr)_minmax(520px,1.8fr)_minmax(330px,1fr)]">
         <SosAlertList alerts={filteredAlerts} selectedId={selected?.alert.id ?? null} onSelect={setSelectedId} />
         <EmergencyMap selected={selected} points={mapPoints} onOpenMap={openMap} />
-        <SelectedSosPanel selected={selected} resolving={resolveMutation.isPending} onResolve={() => selected && resolveMutation.mutate(selected.alert.id)} onCopy={copyReference} createIncidentHref={createIncidentHref} onOpenMap={openMap} />
+        <SelectedSosPanel selected={selected} canControl={isAdmin} resolving={resolveMutation.isPending || ackMutation.isPending} onAcknowledge={() => selected && ackMutation.mutate(selected)} onResolve={() => selected && resolveMutation.mutate(selected.alert.id)} onCopy={copyReference} createIncidentHref={createIncidentHref} onOpenMap={openMap} />
       </section>
 
       <section className="grid gap-4 xl:grid-cols-[minmax(280px,0.8fr)_minmax(280px,0.75fr)_minmax(420px,1.3fr)]">
@@ -594,7 +610,7 @@ const EmergencyMap = ({ selected, points, onOpenMap }: { selected: DispatchSos |
   </section>
 );
 
-const SelectedSosPanel = ({ selected, resolving, onResolve, onCopy, createIncidentHref, onOpenMap }: { selected: DispatchSos | null; resolving: boolean; onResolve: () => void; onCopy: () => void; createIncidentHref: string; onOpenMap: () => void }) => {
+const SelectedSosPanel = ({ selected, canControl, resolving, onAcknowledge, onResolve, onCopy, createIncidentHref, onOpenMap }: { selected: DispatchSos | null; canControl: boolean; resolving: boolean; onAcknowledge: () => void; onResolve: () => void; onCopy: () => void; createIncidentHref: string; onOpenMap: () => void }) => {
   if (!selected) return <section className="rounded-lg border border-border/70 bg-slate-950/70 p-5"><SosEmpty title="Select an SOS alert" description="Select an SOS alert to open the response console." compact /></section>;
   const heartbeat = heartbeatState(selected.device?.last_seen_at ?? selected.device?.current_gps_at);
   return (
@@ -644,12 +660,12 @@ const SelectedSosPanel = ({ selected, resolving, onResolve, onCopy, createIncide
       <div className="mt-4 rounded-lg border border-border/70 bg-slate-900/45 p-4">
         <h3 className="text-sm font-semibold text-white">Quick Actions</h3>
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <Button size="sm" disabled={selected.status !== "active" || resolving} onClick={onResolve} className="bg-emerald-500 text-slate-950 hover:bg-emerald-400"><CheckCircle2 className="mr-2 h-4 w-4" />Acknowledge</Button>
+          <Button size="sm" disabled={!canControl || selected.status !== "active" || resolving} onClick={onAcknowledge} className="bg-emerald-500 text-slate-950 hover:bg-emerald-400"><CheckCircle2 className="mr-2 h-4 w-4" />Acknowledge</Button>
           <Button size="sm" variant="outline" disabled><Radio className="mr-2 h-4 w-4" />Dispatch</Button>
           <Button size="sm" variant="outline" disabled><Phone className="mr-2 h-4 w-4" />Call Guard</Button>
           <Button size="sm" variant="outline" asChild><Link to="/cameras"><Camera className="mr-2 h-4 w-4" />Open Camera</Link></Button>
           <Button size="sm" variant="outline" asChild><Link to={createIncidentHref}><FileText className="mr-2 h-4 w-4" />Create Incident</Link></Button>
-          <Button size="sm" variant="destructive" disabled={selected.status !== "active" || resolving} onClick={onResolve}><ShieldAlert className="mr-2 h-4 w-4" />Mark Resolved</Button>
+          <Button size="sm" variant="destructive" disabled={!canControl || selected.status === "resolved" || resolving} onClick={onResolve}><ShieldAlert className="mr-2 h-4 w-4" />Mark Resolved</Button>
         </div>
       </div>
     </section>

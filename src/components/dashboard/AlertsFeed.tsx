@@ -7,7 +7,8 @@ import { useAlerts } from "@/hooks/useDashboardData";
 import { useRealtimeConnectionStatus } from "@/hooks/useRealtimeConnectionStatus";
 import { format, formatDistanceToNow } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
-import { resolveSosAlert } from "@/lib/resolveSosAlert";
+import { acknowledgeSosAlert as acknowledgeSosOnServer, resolveSosAlert } from "@/lib/resolveSosAlert";
+import { sosLifecycleStatus } from "@/lib/sosStatus";
 import { setFeedbackSoundEnabled } from "@/lib/feedbackSound";
 import { startSosSiren, stopSosSiren } from "@/lib/sosSirenManager";
 import { EmptyState, LiveStatusBadge, LoadingState } from "@/components/feedback/FeedbackPrimitives";
@@ -65,7 +66,9 @@ const AlertsFeed = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { data: alerts = [], isLoading } = useAlerts();
-  const { canManage } = useUserRole();
+  const { isAdmin } = useUserRole();
+  // Supervisors cannot acknowledge/resolve SOS until supervisor site authorization is enforced server-side.
+  const canControlSos = isAdmin;
   const realtime = useRealtimeConnectionStatus("live-alerts");
   const latestAlertId = alerts[0]?.id;
   const latestAlertTime = alerts[0]?.created_at;
@@ -93,8 +96,9 @@ const AlertsFeed = () => {
     [alerts]
   );
 
+  // Acknowledgement is permanent (stored on the alert), so the siren stays off after reload.
   const unacknowledgedSosAlerts = useMemo(
-    () => activeSosAlerts.filter((alert: any) => !acknowledgedSosIds.has(alert.id)),
+    () => activeSosAlerts.filter((alert: any) => sosLifecycleStatus(alert) === "active" && !acknowledgedSosIds.has(alert.id)),
     [activeSosAlerts, acknowledgedSosIds]
   );
 
@@ -148,18 +152,33 @@ const AlertsFeed = () => {
     setSosSoundPrompt(false);
   };
 
-  const acknowledgeSosAlert = (alertId: string) => {
+  const silenceSos = (alertId: string) => {
     setAcknowledgedSosIds((current) => new Set(current).add(alertId));
     if (unacknowledgedSosAlerts.filter((alert: any) => alert.id !== alertId).length === 0) stopSosSiren();
   };
 
-  const resolveAlert = async (alert: any) => {
-    if (!window.confirm("Resolve this SOS alert? This will close the active SOS case.")) return;
+  const acknowledgeSosAlert = async (alert: any) => {
     try {
-      await resolveSosAlert(alert.id, alert.site_id ?? null);
-      acknowledgeSosAlert(alert.id);
+      await acknowledgeSosOnServer(alert.id, alert.site_id ?? null);
+      silenceSos(alert.id);
+      window.dispatchEvent(new CustomEvent("mxpatrol:sos-acknowledged", { detail: { id: alert.id } }));
+      queryClient.invalidateQueries({ queryKey: ["alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["sos_alerts_page"] });
+      toast({ title: "SOS acknowledged", description: "Siren stopped. The emergency stays open until resolved." });
+    } catch (error) {
+      toast({ title: "Could not acknowledge SOS", description: error instanceof Error ? error.message : "Please try again.", variant: "destructive" });
+    }
+  };
+
+  const resolveAlert = async (alert: any) => {
+    const note = window.prompt("Resolve this SOS alert? Enter resolution notes (what happened, action taken):", "");
+    if (note === null) return;
+    try {
+      await resolveSosAlert(alert.id, alert.site_id ?? null, note);
+      silenceSos(alert.id);
       window.dispatchEvent(new CustomEvent("mxpatrol:sos-resolved", { detail: { id: alert.id } }));
       queryClient.invalidateQueries({ queryKey: ["alerts"] });
+      queryClient.invalidateQueries({ queryKey: ["sos_alerts_page"] });
       toast({ title: "SOS alert resolved" });
     } catch (error) {
       toast({
@@ -219,9 +238,10 @@ const AlertsFeed = () => {
           const isSos = alert.type === "panic_button";
           const sosDevice = extractMessageField(alert.message, "Device") || extractMessageField(alert.message, "Device ID") || "Patrol device";
           const sosSite = extractMessageField(alert.message, "Site") || "Unassigned site";
-          const sosStatus = alert.is_read
+          const lifecycle = sosLifecycleStatus(alert as any);
+          const sosStatus = lifecycle === "resolved"
             ? "Resolved"
-            : acknowledgedSosIds.has(alert.id)
+            : lifecycle === "acknowledged"
               ? "Acknowledged - active"
               : "New active SOS";
           return (
@@ -257,15 +277,17 @@ const AlertsFeed = () => {
                         <FileText className="h-3 w-3" /> Open Incident
                       </button>
                       {!alert.is_read && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => acknowledgeSosAlert(alert.id)}
-                            className="inline-flex h-6 items-center rounded-md border border-border px-2 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted/50"
-                          >
-                            Acknowledge
-                          </button>
-                          {canManage ? (
+                        canControlSos ? (
+                          <>
+                            {lifecycle === "active" && (
+                              <button
+                                type="button"
+                                onClick={() => acknowledgeSosAlert(alert)}
+                                className="inline-flex h-6 items-center rounded-md border border-border px-2 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-muted/50"
+                              >
+                                Acknowledge
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => resolveAlert(alert)}
@@ -273,10 +295,10 @@ const AlertsFeed = () => {
                             >
                               Resolve SOS
                             </button>
-                          ) : (
-                            <span className="text-[10px] font-medium text-muted-foreground">Management access required</span>
-                          )}
-                        </>
+                          </>
+                        ) : (
+                          <span className="text-[10px] font-medium text-muted-foreground">Administrator access required</span>
+                        )
                       )}
                     </>
                   )}

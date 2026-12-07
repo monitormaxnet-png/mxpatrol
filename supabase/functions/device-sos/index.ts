@@ -1,5 +1,6 @@
 import { verifyStrictDeviceRequest } from "../_shared/secure-device.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.100.1";
+import { sosLifecycleStatus } from "../_shared/sos-lifecycle.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -43,6 +44,20 @@ Deno.serve(async (req) => {
     const verification = await verifyStrictDeviceRequest({ serviceClient, device, auth, action: "device-sos", payload });
     if (!verification.ok) return respond(false, { error: verification.message, code: verification.code }, 403);
 
+    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const sosEventId = typeof body.sos_event_id === "string" && UUID_RE.test(body.sos_event_id) ? body.sos_event_id.toLowerCase() : null;
+    if (body.sos_event_id != null && !sosEventId) return respond(false, { error: "Invalid sos_event_id" }, 400);
+
+    // Status poll from the RG360: only the device that raised the SOS can read its lifecycle state.
+    if (body.action === "status") {
+      if (!sosEventId) return respond(false, { error: "sos_event_id is required" }, 400);
+      const { data: row, error: statusError } = await serviceClient.from("alerts").select("*")
+        .eq("company_id", device.company_id).eq("device_identifier", device.device_identifier).eq("sos_event_id", sosEventId).maybeSingle();
+      if (statusError) throw statusError;
+      if (!row) return respond(true, { status: "unknown" });
+      return respond(true, { status: sosLifecycleStatus(row), acknowledged_at: row.acknowledged_at ?? null, resolved_at: row.resolved_at ?? null });
+    }
+
     const { data: company } = await serviceClient
       .from("companies")
       .select("name")
@@ -58,17 +73,11 @@ Deno.serve(async (req) => {
           .maybeSingle()
       : { data: null };
 
-    const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-    const sosEventId = typeof body.sos_event_id === "string" && UUID_RE.test(body.sos_event_id) ? body.sos_event_id.toLowerCase() : null;
-    if (body.sos_event_id != null && !sosEventId) return respond(false, { error: "Invalid sos_event_id" }, 400);
-
     const findExisting = async () => sosEventId
       ? (await serviceClient.from("alerts").select("id, company_id, site_id, session_id, type, severity, created_at")
           .eq("company_id", device.company_id).eq("device_identifier", device.device_identifier).eq("sos_event_id", sosEventId).maybeSingle()).data
       : null;
     const existing = await findExisting();
-    if (existing) return respond(true, { alert: existing, incident: null, duplicate: true });
-
     const companyName = company?.name ?? "Unknown company";
     const siteName = site?.name ?? device.site_location ?? "Unassigned site";
 
@@ -124,7 +133,10 @@ Deno.serve(async (req) => {
       ...(sosEventId ? [`Emergency ref: ${sosEventId}`] : []),
     ].join(" | ");
 
-    const { data: alert, error: alertError } = await serviceClient
+    let alert: Record<string, unknown> | null = existing;
+    let duplicate = Boolean(existing);
+    if (!alert) {
+    const inserted = await serviceClient
       .from("alerts")
       .insert({
         company_id: device.company_id,
@@ -143,13 +155,24 @@ Deno.serve(async (req) => {
       })
       .select("id, company_id, site_id, session_id, type, severity, created_at")
       .single();
-
-    if (alertError?.code === "23505" && sosEventId) {
-      // A concurrent retry already created this emergency; return it without a second incident.
-      const raced = await findExisting();
-      if (raced) return respond(true, { alert: raced, incident: null, duplicate: true });
+    if (inserted.error?.code === "23505" && sosEventId) {
+      // A concurrent retry already created this emergency.
+      alert = await findExisting();
+      duplicate = true;
+    } else if (inserted.error) {
+      throw inserted.error;
+    } else {
+      alert = inserted.data;
     }
-    if (alertError) throw alertError;
+    }
+    if (!alert) throw new Error("SOS alert could not be recorded");
+
+    // Recover a missing incident on retry; the unique (company, device, sos_event_id) index prevents duplicates.
+    if (duplicate && sosEventId) {
+      const { data: existingIncident } = await serviceClient.from("incidents").select("id, company_id, session_id, title, severity, created_at")
+        .eq("company_id", device.company_id).eq("device_identifier", device.device_identifier).eq("sos_event_id", sosEventId).maybeSingle();
+      if (existingIncident) return respond(true, { alert, incident: existingIncident, duplicate: true });
+    }
 
     const { data: incident, error: incidentError } = await serviceClient
       .from("incidents")
@@ -165,15 +188,16 @@ Deno.serve(async (req) => {
         event_occurred_at: triggeredAt,
         location_lat: lat,
         location_lng: lng,
+        ...(sosEventId ? { sos_event_id: sosEventId } : {}),
       })
       .select("id, company_id, session_id, title, severity, created_at")
       .single();
 
-    if (incidentError) {
+    if (incidentError && incidentError.code !== "23505") {
       console.error("device-sos incident insert error:", incidentError);
     }
 
-    if (sessionId) await serviceClient.rpc("refresh_patrol_session_event_counts", { p_session_id: sessionId });
+    if (sessionId && !duplicate) await serviceClient.rpc("refresh_patrol_session_event_counts", { p_session_id: sessionId });
 
     console.info("[SOS] Panic alert inserted", {
       alertId: alert?.id ?? null,
@@ -185,7 +209,7 @@ Deno.serve(async (req) => {
       sessionId,
     });
 
-    return respond(true, { alert, incident: incident ?? null, incident_error: incidentError?.message ?? null });
+    return respond(true, { alert, incident: incident ?? null, duplicate, incident_error: incidentError && incidentError.code !== "23505" ? incidentError.message : null });
   } catch (err) {
     console.error("device-sos error:", err);
     const dbError = err as { code?: string; message?: string; details?: string; hint?: string };

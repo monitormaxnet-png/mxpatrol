@@ -35,6 +35,7 @@ const BodySchema = z.object({
     .nullable(),
   captured_at: z.string().datetime(),
   sos_event_id: z.string().uuid().optional(),
+  client_media_id: z.string().regex(/^[A-Za-z0-9._-]{8,120}$/).optional(),
 });
 
 Deno.serve(async (req) => {
@@ -46,7 +47,7 @@ Deno.serve(async (req) => {
     const parsed = BodySchema.safeParse(raw);
     if (!parsed.success) return fail("Invalid request body", 400, parsed.error.flatten());
 
-    const { device_identifier, media_type, photo_base64, audio_base64, content_type, filename, duration_ms, gps, captured_at, sos_event_id } = parsed.data;
+    const { device_identifier, media_type, photo_base64, audio_base64, content_type, filename, duration_ms, gps, captured_at, sos_event_id, client_media_id } = parsed.data;
     const serviceClient = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
@@ -96,15 +97,23 @@ const encodedMedia = media_type === "audio" ? audio_base64 : photo_base64;
       return fail("Invalid audio recording", 400, { size: bytes.length });
     }
 
+    // Idempotent retry: the same device media id is stored once.
+    const findMedia = async () => client_media_id
+      ? (await serviceClient.from("incident_report_photos").select("*").eq("company_id", device.company_id)
+          .eq("device_identifier", device_identifier).eq("client_media_id", client_media_id).maybeSingle()).data
+      : null;
+    const existingMedia = await findMedia();
+    if (existingMedia) return json({ ok: true, photo: existingMedia, duplicate: true }, 200);
+
     const safeFilename = (filename ?? "").replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 120);
     const extension = media_type === "audio" ? (safeFilename.split(".").pop() || "m4a") : "jpg";
     const storagePath = media_type === "audio"
-      ? `${device.company_id}/${device_identifier}/audio/${Date.now()}-${safeFilename || `voice.${extension}`}`
-      : `${device.company_id}/${device_identifier}/${Date.now()}.jpg`;
+      ? `${device.company_id}/${device_identifier}/audio/${client_media_id ?? Date.now()}-${safeFilename || `voice.${extension}`}`
+      : `${device.company_id}/${device_identifier}/${client_media_id ?? Date.now()}.jpg`;
     const uploadContentType = media_type === "audio" ? (content_type || "audio/mp4") : "image/jpeg";
     const { error: uploadError } = await serviceClient.storage
       .from("incident-reports")
-      .upload(storagePath, bytes, { contentType: uploadContentType, upsert: false });
+      .upload(storagePath, bytes, { contentType: uploadContentType, upsert: Boolean(client_media_id) });
 
     if (uploadError) {
       console.error("device-incident-photo upload error:", uploadError);
@@ -122,6 +131,7 @@ const encodedMedia = media_type === "audio" ? audio_base64 : photo_base64;
         gps_accuracy: gps?.accuracy ?? null,
         captured_at,
         sos_event_id: sos_event_id ?? null,
+        ...(client_media_id ? { client_media_id } : {}),
         storage_path: storagePath,
         media_type,
         content_type: uploadContentType,
@@ -131,6 +141,10 @@ const encodedMedia = media_type === "audio" ? audio_base64 : photo_base64;
       .select("*")
       .single();
 
+    if (insertError?.code === "23505" && client_media_id) {
+      const raced = await findMedia();
+      if (raced) return json({ ok: true, photo: raced, duplicate: true }, 200);
+    }
     if (insertError) {
       console.error("device-incident-photo insert error:", insertError);
       return fail("Failed to record incident photo", 500, {

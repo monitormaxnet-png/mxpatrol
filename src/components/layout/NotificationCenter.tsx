@@ -34,13 +34,15 @@ const NotificationCenter = () => {
 
   const unreadCount = alerts.filter((a: any) => !a.is_read).length;
 
+  // SOS (panic_button) alerts are acknowledged only through the SOS Command Center action.
   const markAsRead = async (alertId: string) => {
+    if (alerts.find((a: any) => a.id === alertId)?.type === "panic_button") return;
     await supabase.from("alerts").update({ is_read: true }).eq("id", alertId);
     queryClient.invalidateQueries({ queryKey: ["alerts"] });
   };
 
   const markAllAsRead = async () => {
-    const unreadIds = alerts.filter((a: any) => !a.is_read).map((a: any) => a.id);
+    const unreadIds = alerts.filter((a: any) => !a.is_read && a.type !== "panic_button").map((a: any) => a.id);
     if (unreadIds.length === 0) return;
     for (const id of unreadIds) {
       await supabase.from("alerts").update({ is_read: true }).eq("id", id);

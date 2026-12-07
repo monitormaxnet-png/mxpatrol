@@ -641,22 +641,9 @@ async function runSelection(ctx: Ctx, id: string): Promise<OutMessage | null> {
     return result.message;
   }
   if (id === "ack") {
-    if (!ctx.identity.canAcknowledge) {
-      return optionMenu("NOT ALLOWED", ["You don't have permission to acknowledge alerts."], [{ id: "menu", label: "Main Menu" }]);
-    }
-    let ackQuery = ctx.client
-      .from("alerts")
-      .update({ is_read: true })
-      .eq("company_id", ctx.identity.company_id)
-      .eq("type", "panic_button")
-      .eq("is_read", false);
-    if (ctx.session.current_site_id) ackQuery = ackQuery.eq("site_id", ctx.session.current_site_id);
-    else if (ctx.identity.allowed_site_ids.length) ackQuery = ackQuery.in("site_id", ctx.identity.allowed_site_ids);
-    const { error } = await ackQuery;
-    if (error) {
-      return optionMenu("COULD NOT ACKNOWLEDGE", [error.message], [{ id: "menu", label: "Main Menu" }]);
-    }
-    return optionMenu("SOS ACKNOWLEDGED", ["All open SOS alerts are marked as acknowledged."], [
+    // SOS acknowledgement/resolution is recorded only through the authenticated Command Center
+    // (management-actions), which stores the controller and time. WhatsApp never changes SOS state.
+    return optionMenu("USE COMMAND CENTER", ["SOS acknowledgement and resolution must be done in the MX Patrol Command Center so the controller and time are recorded."], [
       { id: "attention", label: "Attention" },
       { id: "menu", label: "Main Menu" },
     ]);

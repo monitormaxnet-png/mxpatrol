@@ -55,9 +55,11 @@ describe("device status polling", () => {
 describe("final privilege blockers", () => {
   const m = readFileSync("supabase/migrations/20261207190000_signup_least_privilege_and_profile_insert_guard.sql", "utf8");
   const sos = readFileSync("supabase/functions/device-sos/index.ts", "utf8");
-  it("new sign-ups get guard, never admin", () => {
-    expect(m).toMatch(/VALUES \(NEW\.id, 'guard'\)/);
-    expect(m).not.toMatch(/VALUES \(NEW\.id, 'admin'\)/);
+  it("new sign-ups get no admin role and no company access", () => {
+    const fn = m.slice(m.indexOf("handle_new_user()"), m.indexOf("REVOKE ALL ON FUNCTION public.handle_new_user"));
+    expect(fn).not.toMatch(/INSERT INTO public\.user_roles/);
+    expect(fn).not.toContain("a0000000-0000-0000-0000-000000000001");
+    expect(fn).toMatch(/NULL -- no company/);
   });
   it("profile company guard covers insert and update", () => {
     expect(m).toMatch(/BEFORE INSERT OR UPDATE ON public\.profiles/);

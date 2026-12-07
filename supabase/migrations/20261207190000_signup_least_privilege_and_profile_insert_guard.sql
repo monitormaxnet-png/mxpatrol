@@ -1,7 +1,7 @@
 -- Final privilege blockers. Additive; no existing rows changed. Existing admins/platform owners untouched.
 SET lock_timeout = '5s';
 
--- 1. New sign-ups no longer become admins. They join the demo tenant with the least-privilege guard role;
+-- 1. New sign-ups no longer become admins or join any company (not even the demo tenant);
 --    admin rights are granted only by an existing same-company admin or a platform owner (server action).
 CREATE OR REPLACE FUNCTION public.handle_new_user()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public'
@@ -12,9 +12,10 @@ BEGIN
     NEW.id,
     COALESCE(NEW.raw_user_meta_data ->> 'full_name', NEW.raw_user_meta_data ->> 'name', ''),
     COALESCE(NEW.raw_user_meta_data ->> 'avatar_url', ''),
-    'a0000000-0000-0000-0000-000000000001'
+    NULL -- no company: public sign-ups see no tenant's data until a server action assigns them
   ) ON CONFLICT (id) DO NOTHING;
-  INSERT INTO public.user_roles (user_id, role) VALUES (NEW.id, 'guard') ON CONFLICT (user_id, role) DO NOTHING;
+  -- No role row: the app treats role-less users as guards, and invited admins get exactly one
+  -- role row from the platform-companies server action (a second row would break single-role lookups).
   RETURN NEW;
 END;
 $function$;

@@ -1,8 +1,10 @@
+import { signSecureDevicePayload } from "@/lib/secureDevice";
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
 
 export type QueuedIncidentPhoto = {
+  sos_event_id?: string;
   id: string;
   device_identifier: string;
   media_type?: "photo" | "audio";
@@ -88,6 +90,7 @@ export function useOfflineIncidentPhotoQueue() {
       await refreshCount();
     } catch (error) {
       console.error("[IncidentPhotoQueue] Failed to enqueue " + describeError(error));
+      throw error;
     }
   }, [refreshCount]);
 
@@ -104,8 +107,8 @@ export function useOfflineIncidentPhotoQueue() {
 
     for (const photo of pending) {
       try {
-        const { data, error } = await supabase.functions.invoke("device-incident-photo", {
-          body: {
+        const payload = {
+          
             device_identifier: photo.device_identifier,
             media_type: photo.media_type ?? "photo",
             photo_base64: photo.photo_base64,
@@ -117,8 +120,11 @@ export function useOfflineIncidentPhotoQueue() {
               ? { lat: photo.gps_lat, lng: photo.gps_lng, accuracy: photo.gps_accuracy }
               : null,
             captured_at: photo.captured_at,
-          },
-        });
+            sos_event_id: photo.sos_event_id,
+        };
+const auth = await signSecureDevicePayload("device-incident-photo", photo.device_identifier, payload);
+if (!auth) throw new Error("Device authorization unavailable");
+const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: { ...payload, auth } });
         if (error) throw error;
         if (!data?.ok) throw new Error(data?.error || "Field media sync failed");
 

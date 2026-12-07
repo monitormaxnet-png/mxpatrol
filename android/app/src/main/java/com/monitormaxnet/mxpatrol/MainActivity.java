@@ -72,6 +72,9 @@ public class MainActivity extends BridgeActivity {
     private boolean voiceRecordingInProgress = false;
     private boolean pendingVoiceRecordingAfterPermission = false;
     private boolean voiceKeyHeld = false;
+    private boolean sosRecordingActive = false;
+    private String sosEventId = null;
+    private long lastSosRecordingAt = -10000L;
     private long voiceRecordingStartedAtMs = 0L;
     private MediaRecorder voiceRecorder = null;
     private File voiceRecordingFile = null;
@@ -94,7 +97,7 @@ public class MainActivity extends BridgeActivity {
 
         if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             keyDownTimes.put(keyCode, SystemClock.elapsedRealtime());
-            emitHardwareKey(event, 0, "down");
+            emitHardwareKey(event, 0, "down", null);
             if (isVoiceRecordingKey(event)) {
                 voiceKeyHeld = true;
                 startVoiceRecording();
@@ -106,10 +109,12 @@ public class MainActivity extends BridgeActivity {
             final long startedAt = keyDownTimes.get(keyCode, SystemClock.elapsedRealtime());
             final long durationMs = SystemClock.elapsedRealtime() - startedAt;
             keyDownTimes.delete(keyCode);
-            emitHardwareKey(event, durationMs, "up");
+            final String emergencyEventId = keyCode == 1079 && event.getScanCode() == 3 && durationMs >= 3000 && !event.isCanceled() ? java.util.UUID.randomUUID().toString() : null;
+            emitHardwareKey(event, durationMs, "up", emergencyEventId);
+            if (keyCode == 1079 && event.getScanCode() == 3 && durationMs >= 3000 && !event.isCanceled() && !voiceRecordingInProgress && !pendingVoiceRecordingAfterPermission && SystemClock.elapsedRealtime() - lastSosRecordingAt >= 10000L) { lastSosRecordingAt = SystemClock.elapsedRealtime(); sosEventId = emergencyEventId; sosRecordingActive = true; voiceHandler.post(this::startVoiceRecording); }
             if (isVoiceRecordingKey(event)) {
                 voiceKeyHeld = false;
-                stopVoiceRecording("released");
+                if (!sosRecordingActive) stopVoiceRecording("released");
                 return true;
             }
             if (isIncidentPhotoKey(event, durationMs)) {
@@ -134,11 +139,12 @@ public class MainActivity extends BridgeActivity {
         }
 
         if (requestCode == VOICE_RECORDING_PERMISSION_REQUEST) {
-            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED && pendingVoiceRecordingAfterPermission && voiceKeyHeld) {
+            if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED && pendingVoiceRecordingAfterPermission && (voiceKeyHeld || sosRecordingActive)) {
                 pendingVoiceRecordingAfterPermission = false;
                 startVoiceRecording();
             } else {
                 pendingVoiceRecordingAfterPermission = false;
+                sosRecordingActive = false;
                 emitVoiceRecordingError("microphone_permission_denied");
             }
         }
@@ -371,10 +377,12 @@ public class MainActivity extends BridgeActivity {
 
         long durationMs = Math.max(0, System.currentTimeMillis() - voiceRecordingStartedAtMs);
         File completedFile = voiceRecordingFile;
+        final String completedSosEventId = sosRecordingActive ? sosEventId : null;
         MediaRecorder recorder = voiceRecorder;
         voiceRecorder = null;
         voiceRecordingFile = null;
         voiceRecordingInProgress = false;
+        sosRecordingActive = false;
 
         if (voiceRecordingTimeout != null) {
             voiceHandler.removeCallbacks(voiceRecordingTimeout);
@@ -397,7 +405,7 @@ public class MainActivity extends BridgeActivity {
 
             byte[] bytes = readVoiceRecordingBytes(completedFile);
             String base64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
-            emitVoiceRecordingStatus("stopped", base64, durationMs, reason);
+            emitVoiceRecordingStatus("stopped", base64, durationMs, reason, completedSosEventId);
         } catch (Exception error) {
             Log.w(TAG, "Voice recording stop failed", error);
             emitVoiceRecordingError(durationMs < VOICE_RECORDING_MIN_MS ? "too_short" : "recording_stop_failed");
@@ -409,6 +417,7 @@ public class MainActivity extends BridgeActivity {
 
     private void cleanupVoiceRecording() {
         voiceRecordingInProgress = false;
+        sosRecordingActive = false;
         if (voiceRecordingTimeout != null) {
             voiceHandler.removeCallbacks(voiceRecordingTimeout);
             voiceRecordingTimeout = null;
@@ -474,10 +483,15 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void emitVoiceRecordingStatus(String status, String audioBase64, long durationMs, String reason) {
+        emitVoiceRecordingStatus(status, audioBase64, durationMs, reason, null);
+    }
+
+    private void emitVoiceRecordingStatus(String status, String audioBase64, long durationMs, String reason, String eventId) {
         if (bridge == null || bridge.getWebView() == null) return;
         try {
             JSONObject detail = new JSONObject();
             detail.put("schema", VOICE_RECORDING_SCHEMA);
+            if (eventId != null) detail.put("sosEventId", eventId);
             detail.put("status", status);
             detail.put("capturedAtMs", System.currentTimeMillis());
             detail.put("durationMs", Math.min(durationMs, VOICE_RECORDING_MAX_MS));
@@ -609,7 +623,7 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void emitHardwareKey(KeyEvent event, long durationMs, String action) {
+    private void emitHardwareKey(KeyEvent event, long durationMs, String action, String emergencyEventId) {
         if (bridge == null) return;
 
         try {
@@ -632,6 +646,7 @@ public class MainActivity extends BridgeActivity {
 
             JSONObject detail = new JSONObject();
             detail.put("schema", HARDWARE_KEY_SCHEMA);
+            if (emergencyEventId != null) detail.put("sosEventId", emergencyEventId);
             detail.put("keyCode", keyCode);
             detail.put("keyName", KeyEvent.keyCodeToString(keyCode));
             detail.put("durationMs", Math.max(0, durationMs));

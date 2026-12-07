@@ -1,3 +1,4 @@
+import { verifyStrictDeviceRequest } from "../_shared/secure-device.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { z } from "npm:zod@3";
 
@@ -53,7 +54,7 @@ Deno.serve(async (req) => {
 
     const { data: device, error: deviceError } = await serviceClient
       .from("devices")
-      .select("id, company_id, site_id, pairing_status, status")
+      .select("id, company_id, site_id, pairing_status, status, public_key, secure_mode_enabled, secure_mode_status")
       .eq("device_identifier", device_identifier)
       .maybeSingle();
 
@@ -70,7 +71,10 @@ Deno.serve(async (req) => {
     if (device.pairing_status !== "paired") return fail("Device not paired", 403);
     if (["blocked", "wiped", "retired"].includes(device.status)) return fail("Device is not active", 403);
 
-    const encodedMedia = media_type === "audio" ? audio_base64 : photo_base64;
+    const { auth, ...payload } = raw;
+const verification = await verifyStrictDeviceRequest({ serviceClient, device, auth, action: "device-incident-photo", payload });
+if (!verification.ok) return fail("Device authorization failed", 403);
+const encodedMedia = media_type === "audio" ? audio_base64 : photo_base64;
     if (!encodedMedia) return fail(media_type === "audio" ? "Missing audio data" : "Missing photo data", 400);
 
     let bytes: Uint8Array;

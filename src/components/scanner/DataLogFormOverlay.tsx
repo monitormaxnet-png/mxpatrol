@@ -35,11 +35,11 @@ export const DataLogFormOverlay = ({ form, checkpointName, submitting, onSubmit,
           <label htmlFor="simple-datalog-value">{label.toUpperCase()}</label>
           <Input
             id="simple-datalog-value"
-            autoFocus
+            enterKeyHint="done"
             value={value}
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") handleSubmit();
+              if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
             }}
           />
         </div>

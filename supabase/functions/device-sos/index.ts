@@ -1,3 +1,4 @@
+import { verifyStrictDeviceRequest } from "../_shared/secure-device.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.100.1";
 
 const corsHeaders = {
@@ -31,13 +32,16 @@ Deno.serve(async (req) => {
 
     const { data: device, error: deviceError } = await serviceClient
       .from("devices")
-      .select("id, company_id, site_id, device_identifier, device_name, site_location, pairing_status")
+      .select("id, company_id, site_id, device_identifier, device_name, site_location, pairing_status, public_key, secure_mode_enabled, secure_mode_status")
       .eq("device_identifier", deviceIdentifier)
       .eq("pairing_status", "paired")
       .maybeSingle();
 
     if (deviceError) throw deviceError;
     if (!device?.company_id) return respond(false, { error: "Device is not paired" }, 403);
+    const { auth, ...payload } = body;
+    const verification = await verifyStrictDeviceRequest({ serviceClient, device, auth, action: "device-sos", payload });
+    if (!verification.ok) return respond(false, { error: verification.message, code: verification.code }, 403);
 
     const { data: company } = await serviceClient
       .from("companies")

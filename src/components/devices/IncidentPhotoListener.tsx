@@ -1,3 +1,4 @@
+import { signSecureDevicePayload } from "@/lib/secureDevice";
 import { useEffect } from "react";
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
@@ -86,7 +87,9 @@ export default function IncidentPhotoListener() {
       };
 
       try {
-        const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: uploadPayload });
+        const auth = await signSecureDevicePayload("device-incident-photo", deviceInfo.deviceIdentifier, uploadPayload);
+if (!auth) throw new Error("Device authorization unavailable");
+const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: { ...uploadPayload, auth } });
         if (error) throw error;
         if (!data?.ok) throw new Error(data?.error || "Incident photo upload failed");
 
@@ -106,6 +109,7 @@ export default function IncidentPhotoListener() {
         toast.success("Incident photo saved");
       } catch (error) {
         console.warn("[IncidentPhoto] Direct upload failed, queueing offline", error);
+        try {
         await enqueue({
           device_identifier: deviceInfo.deviceIdentifier,
           photo_base64: detail.photoBase64,
@@ -124,6 +128,11 @@ export default function IncidentPhotoListener() {
           },
         }));
         toast.info("Incident photo saved offline, will sync later");
+} catch (storageError) {
+console.error("[IncidentPhoto] Offline storage failed", storageError);
+toast.error("PHOTO NOT SAVED");
+window.dispatchEvent(new CustomEvent("mxpatrol:photo-feedback", { detail: { status: "error", message: "PHOTO NOT SAVED" } }));
+}
       }
     };
 

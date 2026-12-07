@@ -1,3 +1,4 @@
+import { signSecureDevicePayload } from "@/lib/secureDevice";
 import { useEffect, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
@@ -9,6 +10,7 @@ import { updatePatrolDevicePresence } from "@/lib/devicePresence";
 import { resolveDeviceCompany } from "@/lib/deviceCompany";
 
 type HardwareKeyDetail = {
+  sosEventId?: string;
   schema?: string;
   action?: string;
   keyCode: number;
@@ -199,12 +201,8 @@ async function createSosAlert(userId: string | null, key: HardwareKeyDetail) {
   }
 
   {
-    const { data, error } = await supabase.functions.invoke("device-sos", {
-      body: {
-        device_identifier: deviceInfo.deviceIdentifier,
-        gps,
-        key,
-      },
+    const payload = { device_identifier: deviceInfo.deviceIdentifier, gps, key, sos_event_id: key.sosEventId }; const auth = await signSecureDevicePayload("device-sos", deviceInfo.deviceIdentifier, payload); if (!auth) throw new Error("Device authorization unavailable"); const { data, error } = await supabase.functions.invoke("device-sos", {
+      body: { ...payload, auth },
     });
     if (error) throw error;
     if (!data?.ok) throw new Error(data?.error || "SOS alert failed");

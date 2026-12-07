@@ -1,3 +1,4 @@
+import { signSecureDevicePayload } from "@/lib/secureDevice";
 import { useEffect } from "react";
 import { Capacitor } from "@capacitor/core";
 import { toast } from "sonner";
@@ -7,6 +8,7 @@ import { getPatrolDeviceInfo } from "@/lib/deviceInfo";
 import { useOfflineIncidentPhotoQueue } from "@/hooks/useOfflineIncidentPhotoQueue";
 
 type VoiceRecordingDetail = {
+  sosEventId?: string;
   schema?: string;
   status: "started" | "stopped" | "error";
   capturedAtMs: number;
@@ -126,10 +128,13 @@ export default function VoiceRecordingListener() {
         duration_ms: durationMs,
         gps,
         captured_at: capturedAt,
+          sos_event_id: detail.sosEventId,
       };
 
       try {
-        const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: uploadPayload });
+        const auth = await signSecureDevicePayload("device-incident-photo", deviceInfo.deviceIdentifier, uploadPayload);
+if (!auth) throw new Error("Device authorization unavailable");
+const { data, error } = await supabase.functions.invoke("device-incident-photo", { body: { ...uploadPayload, auth } });
         if (error) throw error;
         if (!data?.ok) throw new Error(data?.error || "Voice recording upload failed");
 
@@ -146,6 +151,7 @@ export default function VoiceRecordingListener() {
         toast.success("Voice recording sent");
       } catch (error) {
         console.warn("[VoiceRecording] Direct upload failed, queueing offline", error);
+        try {
         await enqueue({
           device_identifier: deviceInfo.deviceIdentifier,
           media_type: "audio",
@@ -157,6 +163,7 @@ export default function VoiceRecordingListener() {
           gps_lng: gps?.lng ?? null,
           gps_accuracy: gps?.accuracy ?? null,
           captured_at: capturedAt,
+          sos_event_id: detail.sosEventId,
         });
         window.dispatchEvent(new CustomEvent("mxpatrol:voice-feedback", {
           detail: {
@@ -169,6 +176,7 @@ export default function VoiceRecordingListener() {
           },
         }));
         toast.info("Voice recording saved offline, will sync later");
+         } catch (storageError) { console.error("[VoiceRecording] Offline storage failed", storageError); window.dispatchEvent(new CustomEvent("mxpatrol:voice-feedback", { detail: { id: `voice-storage-error-${detail.capturedAtMs}`, status: "error", deviceIdentifier: deviceInfo.deviceIdentifier, capturedAt, durationMs, message: "VOICE NOT SAVED" } })); toast.error("Recording could not be saved"); }
       }
     };
 

@@ -39,6 +39,12 @@ export async function verifySecureDeviceRequest({ serviceClient, device, auth, a
     return fail("DEVICE_AUTH_EXPIRED", "Device authorization expired");
   }
 
+  if (!device.public_key) return fail("DEVICE_PUBLIC_KEY_MISSING", "Device key is not registered");
+
+  const canonical = [deviceIdentifier, timestamp, nonce, action, payloadHash].join("\n");
+  const verified = await verifyEcdsaSignature(String(device.public_key), canonical, signature);
+  if (!verified) return fail("DEVICE_AUTH_INVALID", "Invalid device authorization signature");
+
   const nonceInsert = await serviceClient.from("device_request_nonces").insert({
     device_id: device.id,
     nonce,
@@ -48,12 +54,6 @@ export async function verifySecureDeviceRequest({ serviceClient, device, auth, a
   });
   if (nonceInsert.error?.code === "23505") return fail("DEVICE_AUTH_REPLAY", "Duplicate device authorization rejected", { nonce });
   if (nonceInsert.error) return fail("DEVICE_AUTH_NONCE_ERROR", "Device authorization could not be recorded", { error: nonceInsert.error.message });
-
-  if (!device.public_key) return fail("DEVICE_PUBLIC_KEY_MISSING", "Device key is not registered");
-
-  const canonical = [deviceIdentifier, timestamp, nonce, action, payloadHash].join("\n");
-  const verified = await verifyEcdsaSignature(String(device.public_key), canonical, signature);
-  if (!verified) return fail("DEVICE_AUTH_INVALID", "Invalid device authorization signature");
 
   await serviceClient.from("devices").update({ last_secure_auth_at: new Date().toISOString() }).eq("id", device.id);
   return { ok: true, required: true };
@@ -125,3 +125,5 @@ async function logDeviceSecurityEvent(serviceClient: any, device: Record<string,
     console.warn("device security event log failed", error);
   }
 }
+export async function hashSecureDevicePayload(payload: unknown): Promise<string> { const bytes = new TextEncoder().encode(JSON.stringify(payload) ?? "null"); const digest = await crypto.subtle.digest("SHA-256", bytes); return btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, ""); }
+export async function verifyStrictDeviceRequest(input: VerifyInput & { payload: unknown }) { if (!input.device?.public_key || !input.auth) return { ok: false, required: true, code: "DEVICE_AUTH_REQUIRED", message: "Registered device key and authorization required" }; const expectedHash = await hashSecureDevicePayload(input.payload); if (input.auth.payload_hash !== expectedHash) return { ok: false, required: true, code: "DEVICE_PAYLOAD_MISMATCH", message: "Request payload verification failed" }; return verifySecureDeviceRequest(input); }

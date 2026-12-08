@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import { Capacitor } from "@capacitor/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
@@ -9,7 +9,6 @@ import { useOfflineScanQueue } from "@/hooks/useOfflineScanQueue";
 import { useDeviceBattery } from "@/hooks/useDeviceBattery";
 import ScannerRing, { type ScannerUiState } from "@/components/scanner/ScannerRing";
 import type { ScanLogEntry } from "@/components/scanner/ScanLog";
-import type { FaceVerifyResult } from "@/components/scanner/FaceVerification";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { AlertTriangle, Battery, Check, CloudOff, CloudUpload, Loader2, Lock, MapPin, Radio, ShieldAlert, Smartphone, Wifi, WifiOff, Wrench, X } from "lucide-react";
@@ -25,16 +24,13 @@ import { describeScanResult, formatProgress, type StructuredScanResult } from "@
 import DataLogFormOverlay from "@/components/scanner/DataLogFormOverlay";
 import HardwareSosListener from "@/components/devices/HardwareSosListener";
 import TTechMxPatrolLogo from "@/components/branding/TTechMxPatrolLogo";
-import { isBiometricTestModeActive, setBiometricTestMode } from "@/components/devices/BiometricTestCaptureListener";
 
-const FaceVerification = lazy(() => import("@/components/scanner/FaceVerification"));
 
 type IdleCallbackWindow = Window & {
   requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
 };
 
 type ScanLogInsert = Database["public"]["Tables"]["scan_logs"]["Insert"];
-type FaceScanData = ScanLogInsert & { guard_name?: string | null };
 
 const scheduleLowPriority = (work: () => void) => {
   if (typeof window === "undefined") {
@@ -93,12 +89,11 @@ type ScannerRestrictedState = {
 };
 
 type PairingCodeResponse = { ok?: boolean; display_code?: string; pairing_code?: string; expires_at?: string; error?: string };
+import { releaseRg360CameraMode } from "@/lib/rg360CameraMode";
 
 const NFCScanner = () => {
   const queryClient = useQueryClient();
   const { syncQueue, syncing, pendingCount } = useOfflineScanQueue();
-  const [biometricTestMode, setBiometricTestModeState] = useState(false);
-  const [biometricFeedback, setBiometricFeedback] = useState('READY');
 
   const [gps, setGps] = useState<ScanGps>(null);
   const [gpsStatus, setGpsStatus] = useState<"idle" | "capturing" | "available" | "pending" | "unavailable">("idle");
@@ -117,33 +112,11 @@ const NFCScanner = () => {
   const { battery } = useDeviceBattery();
   const scanDeviceMetadata = useMemo(() => batteryMetadata(battery), [battery]);
 
-  // Face verification state
-  const [pendingFaceScan, setPendingFaceScan] = useState<{
-    result: ScanValidationResult;
-    scanData: FaceScanData;
-  } | null>(null);
-
+  // Facial verification and biometric test modes were removed from the RG360 scanner (v1.2).
+  // Release any camera mode left over from an older build so Volume Up opens the incident camera.
   useEffect(() => {
-    setBiometricTestMode(false);
-    setBiometricTestModeState(false);
-    const syncBiometricMode = () => setBiometricTestModeState(isBiometricTestModeActive());
-    window.addEventListener("mxpatrol:biometric-test-mode", syncBiometricMode);
-    window.addEventListener("pageshow", syncBiometricMode);
-    document.addEventListener("visibilitychange", syncBiometricMode);
-    return () => {
-      window.removeEventListener("mxpatrol:biometric-test-mode", syncBiometricMode);
-      window.removeEventListener("pageshow", syncBiometricMode);
-      document.removeEventListener("visibilitychange", syncBiometricMode);
-    };
-  }, []);
-
-  useEffect(() => {
-    const onFeedback = (event: Event) => {
-      const detail = (event as CustomEvent<{ status?: string; message?: string }>).detail;
-      setBiometricFeedback(String(detail?.message || detail?.status || 'READY').toUpperCase());
-    };
-    window.addEventListener('mxpatrol:biometric-test-feedback', onFeedback);
-    return () => window.removeEventListener('mxpatrol:biometric-test-feedback', onFeedback);
+    try { window.localStorage.removeItem("mxpatrol_biometric_test_mode"); } catch { /* storage unavailable */ }
+    releaseRg360CameraMode();
   }, []);
 
   // Online/offline tracking
@@ -179,7 +152,6 @@ const NFCScanner = () => {
   });
   const scannerBlocked = restrictedState.kind !== "active";
   const scannerBlockedStatus = restrictedStateToScannerStatus(restrictedState.kind);
-  const biometricTestAvailable = isNativeScanner && devicePaired && !scannerBlocked;
 
   const { data: pairingRequest = null } = useQuery({
     queryKey: ["device-pairing-code", localDeviceIdentifier, restrictedState.kind],
@@ -424,12 +396,6 @@ const NFCScanner = () => {
       console.info("[ScannerState]", { state: classifyFailureState(result.reason, locallyQueued), reason: result.reason ?? null, tagUid: result.tagId ?? null });
       setTimeout(() => setScannerStatus("scanning"), 2500);
     },
-    onFaceVerificationRequired: (result, scanData) => {
-      // Pause scanning, show face verification
-      setScannerStatus("idle");
-      setPendingFaceScan({ result, scanData: scanData as FaceScanData });
-      toast.info("Face verification required for this patrol");
-    },
   });
 
   const submitDataLog = useCallback(
@@ -503,51 +469,6 @@ const NFCScanner = () => {
     ].slice(0, 20));
   }, [isOnline]);
 
-  // Handle face verification result
-  const handleFaceResult = useCallback(async (faceResult: FaceVerifyResult) => {
-    if (!pendingFaceScan) return;
-
-    if (faceResult.verified) {
-      const { scanData } = pendingFaceScan;
-      try {
-        const { guard_name: _guardName, ...scanLogData } = scanData;
-        const verifiedScanData: ScanLogInsert = {
-          ...scanLogData,
-          is_offline_sync: false,
-          face_verified: true,
-          face_confidence: faceResult.confidence,
-        };
-        const { error } = await supabase.from("scan_logs").insert(verifiedScanData);
-        if (error) throw error;
-
-        setScannerStatus("success");
-        setLastCheckpoint(getScanDisplayName(pendingFaceScan.result));
-        addToLog(pendingFaceScan.result, true);
-        queryClient.invalidateQueries({ queryKey: ["recent_scans"] });
-        toast.success("Triple-verified: NFC + GPS + Face ID");
-      } catch {
-        toast.error("Failed to save verified scan");
-      }
-    } else {
-      setScannerStatus("save_failed");
-      setLastError("Face verification failed - identity mismatch");
-      addToLog(pendingFaceScan.result, false);
-
-      if (companyId) {
-        await supabase.from("alerts").insert({
-          company_id: companyId,
-          type: "anomaly" as const,
-          severity: "high" as const,
-          guard_id: null,
-          message: `Face verification failed at checkpoint "${pendingFaceScan.result.checkpoint?.name}". Confidence: ${Math.round(faceResult.confidence * 100)}%. Possible identity mismatch.`,
-        });
-      }
-      toast.error("Face mismatch - security alert generated");
-    }
-
-    setPendingFaceScan(null);
-    setTimeout(() => setScannerStatus("scanning"), 3000);
-  }, [addToLog, companyId, pendingFaceScan, queryClient]);
   // NFC Reader
   const nfcReader = useNfcReader({
     onScan: async ({ serialNumber }) => {
@@ -616,21 +537,6 @@ const NFCScanner = () => {
 
   const { errorMessage: nfcErrorMessage, startScanning: startNfcScanning, stopScanning: stopNfcScanning, status: nfcStatus, supported: nfcSupported } = nfcReader;
 
-  const openBiometricTestMode = useCallback(() => {
-    setBiometricTestMode(true);
-    setBiometricTestModeState(true);
-    setBiometricFeedback('READY');
-    setScannerStatus("idle");
-    toast.info("BIOMETRIC TEST MODE: press Volume Up to capture face");
-  }, []);
-
-  const closeBiometricTestMode = useCallback(() => {
-    setBiometricTestMode(false);
-    setBiometricTestModeState(false);
-    setBiometricFeedback('READY');
-    setScannerStatus(nfcSupported ? "scanning" : "idle");
-    toast.info("Scanner mode restored");
-  }, [nfcSupported]);
 
   useEffect(() => {
     void ensureLocationPermission().catch(() => {
@@ -715,7 +621,7 @@ const NFCScanner = () => {
       return;
     }
 
-    if (!nfcSupported || pendingFaceScan) return;
+    if (!nfcSupported) return;
 
     startNfcScanning();
     setScannerStatus("scanning");
@@ -734,7 +640,7 @@ const NFCScanner = () => {
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("focus", handleVisibility);
     };
-  }, [nfcSupported, pendingDataLog, pendingFaceScan, restrictedState.detail, scannerBlocked, scannerBlockedStatus, startNfcScanning, stopNfcScanning]);
+  }, [nfcSupported, pendingDataLog, restrictedState.detail, scannerBlocked, scannerBlockedStatus, startNfcScanning, stopNfcScanning]);
 
   // Sync NFC reader status with scanner status
   useEffect(() => {
@@ -830,7 +736,7 @@ const NFCScanner = () => {
     gpsStatus,
     scannerBlocked,
     pendingDataLog: Boolean(pendingDataLog),
-    pendingFaceScan: Boolean(pendingFaceScan),
+    pendingFaceScan: false,
   });
   const scannerShellState = getScannerShellState(scannerStatusForDisplay);
   const gpsLabel = getScannerGpsLabel(gpsStatus);
@@ -857,47 +763,6 @@ const NFCScanner = () => {
             isOnline={isOnline}
           showWebFallback={!isNativeScanner}
           />
-        ) : pendingFaceScan ? (
-          <section className="rg360-face-panel" aria-label="Face verification required">
-            <TTechMxPatrolLogo variant="header" priority className="rg360-logo" />
-            <div className="rg360-state-icon rg360-tone-warning"><ShieldAlert className="h-12 w-12" /></div>
-            <h1>FACE VERIFICATION</h1>
-            <p>{pendingFaceScan.result.checkpoint?.name ?? "Checkpoint"}</p>
-            <Suspense fallback={<div className="rg360-loading"><Loader2 className="h-5 w-5 animate-spin" /> Loading face verification...</div>}>
-              <FaceVerification guardPhotoUrl={null} onResult={handleFaceResult} />
-            </Suspense>
-            <Button
-              type="button"
-              className="rg360-secondary-action"
-              disabled={submittingDataLog}
-              onClick={() => {
-                setPendingFaceScan(null);
-                setScannerStatus(nfcSupported ? "scanning" : "idle");
-                toast.warning("Face verification skipped - scan not recorded");
-              }}
-            >
-              CANCEL VERIFICATION
-            </Button>
-          </section>
-        ) : biometricTestMode ? (
-          <section className="rg360-face-panel rg360-biometric-test-panel" aria-label="Biometric test mode">
-            <TTechMxPatrolLogo variant="header" priority className="rg360-logo" />
-            <div className="rg360-face-guide" aria-hidden="true">
-              <div className="rg360-face-guide-frame">
-                <span className="rg360-face-guide-eye rg360-face-guide-eye-left" />
-                <span className="rg360-face-guide-eye rg360-face-guide-eye-right" />
-                <span className="rg360-face-guide-nose" />
-                <span className="rg360-face-guide-mouth" />
-              </div>
-            </div>
-            <h1>BIOMETRIC TEST MODE</h1>
-            <p>POSITION FACE INSIDE FRAME</p>
-            <span className="rg360-face-guide-status">{biometricFeedback}</span>
-            <small>BIOMETRIC TEST evaluates the experimental TTECH engine only. It is separate from FACIAL ENROLLMENT and FACIAL ATTENDANCE. Press Volume Up to capture for supervisor review.</small>
-            <Button type="button" className="rg360-secondary-action" onClick={closeBiometricTestMode}>
-              BACK TO SCANNER
-            </Button>
-          </section>
         ) : pendingDataLog?.result.data_log_form && dataLogOpen ? (
           <DataLogFormOverlay
             form={pendingDataLog.result.data_log_form}
@@ -930,15 +795,6 @@ const NFCScanner = () => {
               feedbackDetail={latestFeedback.detail}
             />
             <PatrolContextCard patrol={activePatrol} latestFeedback={latestFeedback.detail} />
-            {biometricTestAvailable ? (
-              <div className="rg360-biometric-mode-grid" aria-label="Biometric modes">
-                <div className="rg360-biometric-mode-card"><b>FACIAL ENROLLMENT</b><span>Authorized guard registration only</span></div>
-                <div className="rg360-biometric-mode-card"><b>FACIAL ATTENDANCE</b><span>Clock In / Clock Out review-only</span></div>
-                <Button type="button" className="rg360-biometric-action" onClick={openBiometricTestMode}>
-                  BIOMETRIC TEST
-                </Button>
-              </div>
-            ) : null}
 
             <StatusFooter
               gpsLabel={gpsLabel}

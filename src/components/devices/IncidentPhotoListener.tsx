@@ -6,7 +6,6 @@ import { supabase } from "@/integrations/supabase/client";
 import { getDeviceLocation } from "@/lib/deviceGeolocation";
 import { getPatrolDeviceInfo } from "@/lib/deviceInfo";
 import { useOfflineIncidentPhotoQueue } from "@/hooks/useOfflineIncidentPhotoQueue";
-import { isBiometricTestModeActive } from "@/components/devices/BiometricTestCaptureListener";
 import { getRg360CameraMode } from "@/lib/rg360CameraMode";
 
 type IncidentPhotoDetail = {
@@ -30,12 +29,17 @@ export default function IncidentPhotoListener() {
     if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "android") return;
 
     const handleIncidentPhoto = async (event: Event) => {
-      if (isBiometricTestModeActive() || getRg360CameraMode() !== "PATROL") return;
+      if (getRg360CameraMode() !== "PATROL") return;
       const detail = parseIncidentPhotoEvent(event);
       if (!detail) return;
 
       if (detail.status === "error") {
         const reason = detail.reason || "unknown";
+        if (reason === "cancelled") {
+          // Guard closed the camera preview without taking a photo.
+          window.dispatchEvent(new CustomEvent("mxpatrol:photo-feedback", { detail: { status: "cancelled", message: "Photo cancelled" } }));
+          return;
+        }
         console.warn("[IncidentPhoto] capture error " + reason);
         window.dispatchEvent(new CustomEvent("mxpatrol:photo-feedback", {
           detail: { status: "error", message: reason.replace(/_/g, " ") },

@@ -6,3 +6,5 @@
 - Device retries are idempotent by client ids (`sos_event_id`, `client_media_id`) backed by partial unique indexes; the RG360 deletes native audio only after the web layer acknowledges durable storage.
 - SOS lifecycle/audit columns on alerts, profiles.company_id and cross-company role grants are guarded in the database (trg_guard_sos_lifecycle_columns, trg_guard_profile_company_id, same-company user_roles policy); only service-role server actions may change them, so no client or WhatsApp path can bypass the audited Command Center action.
 - New sign-ups get no company and no role row (role-less = guard); admin is granted by a same-company admin or platform owner, and admins cannot edit their own roles.
+- Dashboard panels backed by tables outside the realtime publication (photos, recordings, datalogs, patrol sessions) refresh by RLS-scoped query polling (`DASHBOARD_POLL_MS`), never new company-wide realtime subscriptions, until supervisor site isolation exists.
+- RG360 Volume Up opens a native TextureView preview overlay in `MainActivity`; capture/cancel is manual and closing the overlay releases the camera.

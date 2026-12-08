@@ -74,18 +74,6 @@ describe('AI facial attendance foundation', () => {
     expect(deviceAttendance).toContain('phase3Outcome');
     expect(deviceAttendance).not.toContain('verification_status: "verified"');
 
-    const app = read('src/App.tsx');
-    const incidentListener = read('src/components/devices/IncidentPhotoListener.tsx');
-    const testListener = read('src/components/devices/BiometricTestCaptureListener.tsx');
-    expect(app).toContain('BiometricTestCaptureListener');
-    expect(incidentListener).toContain('isBiometricTestModeActive');
-    expect(testListener).toContain('CAPTURING');
-    expect(testListener).toContain('ANALYZING');
-    expect(testListener).toContain('MATCH CANDIDATE');
-    expect(testListener).toContain('NO MATCH');
-    expect(testListener).toContain('REVIEW REQUIRED');
-    expect(testListener).toContain('OFFLINE QUEUED');
-
     const commandCenter = read('src/pages/CommandCenter.tsx');
     const menus = read('src/lib/assistantMenus.ts');
     expect(menus).toContain('Biometric Test Evaluation');
@@ -96,35 +84,20 @@ describe('AI facial attendance foundation', () => {
   });
 
 
-  it('exposes RG360 biometric test mode without double-routing Volume Up photos', () => {
+  it('removes facial and biometric controls from the active RG360 app (v1.2)', () => {
     const scanner = read('src/pages/NFCScanner.tsx');
+    const app = read('src/App.tsx');
     const incidentListener = read('src/components/devices/IncidentPhotoListener.tsx');
-    const biometricListener = read('src/components/devices/BiometricTestCaptureListener.tsx');
-    const cameraMode = read('src/lib/rg360CameraMode.ts');
-    const css = read('src/index.css');
 
-    expect(scanner).toContain('biometricTestAvailable = isNativeScanner && devicePaired && !scannerBlocked');
-    expect(scanner).toContain('BIOMETRIC TEST');
-    expect(scanner).toContain('BIOMETRIC TEST MODE');
-    expect(scanner).toContain('POSITION FACE INSIDE FRAME');
-    expect(scanner).toContain('mxpatrol:biometric-test-feedback');
-    expect(scanner).toContain('rg360-face-guide');
-    expect(scanner).toContain('BACK TO SCANNER');
-    expect(scanner).toContain('setBiometricTestMode(true)');
-    expect(scanner).toContain('setBiometricTestMode(false)');
-    expect(scanner).toContain('pageshow');
-    expect(scanner).toContain('visibilitychange');
-    expect(incidentListener).toContain('if (isBiometricTestModeActive() || getRg360CameraMode() !== "PATROL") return;');
-    expect(incidentListener.indexOf('getRg360CameraMode() !== "PATROL"')).toBeLessThan(incidentListener.indexOf('device-incident-photo'));
-    expect(biometricListener).toContain('biometric_test_mode: true');
-    expect(biometricListener).toContain('useOfflineBiometricTestQueue');
-    expect(cameraMode).toContain('FACIAL_ENROLLMENT');
-    expect(cameraMode).toContain('FACIAL_ATTENDANCE');
-    expect(cameraMode).toContain('BIOMETRIC_TEST');
-    expect(css).toContain('.rg360-biometric-action');
-    expect(css).toContain('.rg360-face-guide');
-    expect(css).toContain('.rg360-biometric-mode-grid');
-    expect(css).toContain('.rg360-face-guide');
+    expect(app).not.toContain('BiometricTestCaptureListener');
+    expect(scanner).not.toContain('BIOMETRIC TEST');
+    expect(scanner).not.toContain('FACIAL ENROLLMENT');
+    expect(scanner).not.toContain('FACIAL ATTENDANCE');
+    expect(scanner).not.toContain('FaceVerification');
+    expect(scanner).not.toContain('onFaceVerificationRequired');
+    expect(scanner).toContain('releaseRg360CameraMode()');
+    expect(incidentListener).not.toContain('isBiometricTestModeActive');
+    expect(incidentListener).toContain('if (getRg360CameraMode() !== "PATROL") return;');
   });
 
   it('connects the Web AI Assistant to biometric management enrollment testing attendance and reviews', () => {

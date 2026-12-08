@@ -27,6 +27,13 @@ import android.util.Size;
 import android.util.SparseLongArray;
 import android.view.KeyEvent;
 import android.view.Surface;
+import android.view.TextureView;
+import android.view.Gravity;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.graphics.Color;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebStorage;
@@ -70,6 +77,10 @@ public class MainActivity extends BridgeActivity {
     private final Handler voiceHandler = new Handler(Looper.getMainLooper());
     private boolean incidentPhotoCaptureInProgress = false;
     private boolean pendingIncidentPhotoAfterPermission = false;
+    // Visible preview overlay: Volume Up opens it, the guard captures or cancels manually.
+    private FrameLayout incidentPreviewOverlay = null;
+    private Runnable incidentCaptureAction = null;
+    private Runnable incidentCancelAction = null;
     private boolean voiceRecordingInProgress = false;
     private boolean pendingVoiceRecordingAfterPermission = false;
     private boolean voiceKeyHeld = false;
@@ -120,7 +131,14 @@ public class MainActivity extends BridgeActivity {
                 return true;
             }
             if (isIncidentPhotoKey(event, durationMs)) {
-                triggerIncidentPhotoCapture();
+                if (incidentPreviewOverlay != null && incidentCaptureAction != null) {
+                    Runnable capture = incidentCaptureAction;
+                    incidentCaptureAction = null;
+                    capture.run();
+                } else {
+                    triggerIncidentPhotoCapture();
+                }
+                return true;
             }
         }
 
@@ -154,6 +172,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        if (incidentCancelAction != null) { Runnable r = incidentCancelAction; incidentCancelAction = null; r.run(); }
+        else if (incidentPreviewOverlay != null && !incidentPhotoCaptureInProgress) removeIncidentPreviewOverlay();
         stopVoiceRecording("interrupted");
         super.onPause();
     }
@@ -178,6 +198,60 @@ public class MainActivity extends BridgeActivity {
         }
 
         incidentPhotoCaptureInProgress = true;
+        showIncidentPreviewOverlay();
+    }
+
+    private void showIncidentPreviewOverlay() {
+        runOnUiThread(() -> {
+            FrameLayout overlay = new FrameLayout(this);
+            overlay.setBackgroundColor(Color.BLACK);
+            overlay.setClickable(true);
+            TextureView textureView = new TextureView(this);
+            overlay.addView(textureView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+            LinearLayout controls = new LinearLayout(this);
+            controls.setOrientation(LinearLayout.HORIZONTAL);
+            controls.setGravity(Gravity.CENTER);
+            controls.setPadding(24, 24, 24, 48);
+            Button cancel = new Button(this);
+            cancel.setText("CANCEL");
+            Button capture = new Button(this);
+            capture.setText("CAPTURE");
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(16, 0, 16, 0);
+            controls.addView(cancel, lp);
+            controls.addView(capture, lp);
+            FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+            overlay.addView(controls, cp);
+
+            capture.setOnClickListener(v -> { Runnable r = incidentCaptureAction; incidentCaptureAction = null; if (r != null) r.run(); });
+            cancel.setOnClickListener(v -> { Runnable r = incidentCancelAction; incidentCancelAction = null; if (r != null) r.run(); else removeIncidentPreviewOverlay(); });
+
+            textureView.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+                @Override public void onSurfaceTextureAvailable(@NonNull SurfaceTexture texture, int w, int h) { openIncidentPhotoCamera(texture); }
+                @Override public void onSurfaceTextureSizeChanged(@NonNull SurfaceTexture texture, int w, int h) {}
+                @Override public boolean onSurfaceTextureDestroyed(@NonNull SurfaceTexture texture) { return true; }
+                @Override public void onSurfaceTextureUpdated(@NonNull SurfaceTexture texture) {}
+            });
+
+            addContentView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            incidentPreviewOverlay = overlay;
+        });
+    }
+
+    private void removeIncidentPreviewOverlay() {
+        runOnUiThread(() -> {
+            FrameLayout overlay = incidentPreviewOverlay;
+            incidentPreviewOverlay = null;
+            incidentCaptureAction = null;
+            incidentCancelAction = null;
+            if (overlay != null && overlay.getParent() instanceof ViewGroup) {
+                ((ViewGroup) overlay.getParent()).removeView(overlay);
+            }
+        });
+    }
+
+    private void openIncidentPhotoCamera(SurfaceTexture previewTexture) {
         HandlerThread thread = new HandlerThread("mxpatrol-incident-photo");
         thread.start();
         Handler handler = new Handler(thread.getLooper());
@@ -223,7 +297,6 @@ public class MainActivity extends BridgeActivity {
             cameraManager.openCamera(cameraId, new CameraDevice.StateCallback() {
                 @Override
                 public void onOpened(@NonNull CameraDevice camera) {
-                    SurfaceTexture previewTexture = new SurfaceTexture(0);
                     previewTexture.setDefaultBufferSize(640, 480);
                     Surface previewSurface = new Surface(previewTexture);
 
@@ -237,7 +310,15 @@ public class MainActivity extends BridgeActivity {
                                     applyIncidentPhotoCaptureSettings(previewBuilder);
                                     session.setRepeatingRequest(previewBuilder.build(), null, handler);
 
-                                    handler.postDelayed(() -> {
+                                    incidentCancelAction = () -> handler.post(() -> {
+                                        closeIncidentPhotoCamera(session, camera, previewSurface, previewTexture);
+                                        reader.close();
+                                        incidentPhotoCaptureInProgress = false;
+                                        thread.quitSafely();
+                                        emitIncidentPhotoError("cancelled");
+                                    });
+                                    incidentCaptureAction = () -> handler.post(() -> {
+                                        incidentCancelAction = null;
                                         try {
                                             CaptureRequest.Builder stillBuilder = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE);
                                             stillBuilder.addTarget(reader.getSurface());
@@ -267,7 +348,7 @@ public class MainActivity extends BridgeActivity {
                                             thread.quitSafely();
                                             emitIncidentPhotoError("capture_failed");
                                         }
-                                    }, 900);
+                                    });
                                 } catch (CameraAccessException error) {
                                     Log.w(TAG, "Incident photo preview failed", error);
                                     closeIncidentPhotoCamera(session, camera, previewSurface, previewTexture);
@@ -543,7 +624,8 @@ public class MainActivity extends BridgeActivity {
         try { session.close(); } catch (Exception ignored) {}
         try { camera.close(); } catch (Exception ignored) {}
         try { previewSurface.release(); } catch (Exception ignored) {}
-        try { previewTexture.release(); } catch (Exception ignored) {}
+        // The TextureView owns previewTexture and releases it when the overlay is removed.
+        removeIncidentPreviewOverlay();
     }
 
     private String findBackCameraId(CameraManager cameraManager) throws CameraAccessException {
@@ -583,6 +665,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void emitIncidentPhotoError(String reason) {
+        removeIncidentPreviewOverlay();
         emitIncidentPhoto("error", null, reason);
     }
 

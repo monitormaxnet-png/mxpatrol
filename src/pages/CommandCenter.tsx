@@ -35,6 +35,7 @@ import {
   describePatrol,
   patrolStatusCounts,
   type AssistantPatrolRow,
+  patrolHeadline,
   type PatrolStatusGroup,
 } from '@/lib/assistantPatrolFormat';
 import {
@@ -52,6 +53,7 @@ import { resolveSosAlert } from '@/lib/resolveSosAlert';
 import { setFeedbackSoundEnabled } from '@/lib/feedbackSound';
 import { startSosSiren, stopSosSiren } from '@/lib/sosSirenManager';
 
+import { PATROL_PERFORMANCE_BUCKETS, todaysPatrolPerformance, type PatrolPerformanceBucket } from '@/lib/patrolPerformance';
 const LiveMap = lazy(() => import('@/components/dashboard/LiveMap'));
 const BulkRegistration = lazy(() => import('./BulkRegistration'));
 
@@ -111,6 +113,10 @@ const PERIODS: Record<string, { label: string; from: () => Date; to: () => Date;
   yesterday: { label: 'Yesterday', range: '7d', from: () => startOfDay(1), to: () => startOfDay(0) },
   week: { label: 'This Week', range: '7d', from: () => startOfDay(7), to: () => new Date() },
 };
+
+// Lightweight polling for panels whose tables are not realtime-published (photos, recordings,
+// datalogs, patrol sessions). Queries stay RLS-scoped; no new realtime subscriptions.
+const DASHBOARD_POLL_MS = 30_000;
 
 function startOfDay(daysAgo: number) {
   const date = new Date();
@@ -263,6 +269,7 @@ export default function CommandCenter() {
   const patrols = useQuery({
     queryKey: ['assistant_patrol_sessions', selectedSiteId],
     enabled: !!selectedSiteId,
+    refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
       const { data, error } = await supabase
         .from('patrol_sessions')
@@ -295,6 +302,7 @@ export default function CommandCenter() {
   const dataLogSubmissions = useQuery({
     queryKey: ['assistant_data_log_submissions', selectedCompanyId, selectedSiteId],
     enabled: !!user && (!isPlatformOwner || !!selectedCompanyId),
+    refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
       let query = supabase
         .from('data_log_submissions')
@@ -312,6 +320,7 @@ export default function CommandCenter() {
   const incidentPhotoActivity = useQuery({
     queryKey: ['dashboard_incident_photo_activity', activityCompanyId, selectedSiteId],
     enabled: !!user && !!activityCompanyId,
+    refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
       const client = supabase as any;
       let query = client
@@ -331,6 +340,7 @@ export default function CommandCenter() {
   const recordingActivity = useQuery({
     queryKey: ['dashboard_recording_activity', activityCompanyId, selectedSiteId],
     enabled: !!user && !!activityCompanyId,
+    refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
       const client = supabase as any;
       let query = client
@@ -1093,6 +1103,12 @@ export default function CommandCenter() {
                     <ActivityRailRow label='Recordings' value={recordingCountValue} active={activityUnseen('recordings')} onClick={() => openActivityMetric('recordings')} />
                   </div>
                 </div>
+
+                <PatrolPerformancePanel
+                  rows={patrols.data ?? []}
+                  loading={patrols.isLoading}
+                  onOpen={(bucket, rows) => addAssistant(PATROL_PERFORMANCE_TITLES[bucket] + ' TODAY - ' + selectedSite, <PatrolPerformanceList rows={rows} bucket={bucket} />)}
+                />
 
                 <div className={(mapExpanded ? 'mx-live-map-panel-expanded ' : '') + 'mx-live-map-panel'} data-layout={mapLayout}>
                   <div className='mx-live-map-header flex items-center justify-between gap-3'>
@@ -2605,4 +2621,43 @@ function ConfigList({ kind, siteId }: { kind: 'routes' | 'schedules'; siteId: st
   return <div className='space-y-2'>{data.map((row) => <div key={row.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'><b>{row.name}</b><p className='text-slate-400'>{row.status ?? 'active'}{row.start_time ? ` - ${row.start_time}${row.end_time ? ` - ${row.end_time}` : ''}` : ''}{row.frequency_type ? ` - ${row.frequency_type}` : ''}</p></div>)}</div>;
 }
 
+const PATROL_PERFORMANCE_TITLES: Record<PatrolPerformanceBucket, string> = {
+  completed: 'COMPLETED PATROLS',
+  late: 'LATE PATROLS',
+  incomplete: 'INCOMPLETE PATROLS',
+  missed: 'MISSED PATROLS',
+};
 
+const PATROL_PERFORMANCE_STYLE: Record<PatrolPerformanceBucket, { label: string; tone: string }> = {
+  completed: { label: 'Completed', tone: 'border-emerald-400/40 bg-emerald-400/10 text-emerald-200' },
+  late: { label: 'Late', tone: 'border-yellow-300/40 bg-yellow-300/10 text-yellow-200' },
+  incomplete: { label: 'Incomplete', tone: 'border-orange-400/40 bg-orange-400/10 text-orange-200' },
+  missed: { label: 'Missed', tone: 'border-rose-400/40 bg-rose-400/10 text-rose-200' },
+};
+
+function PatrolPerformancePanel({ rows, loading, onOpen }: { rows: AssistantPatrolRow[]; loading: boolean; onOpen: (bucket: PatrolPerformanceBucket, rows: AssistantPatrolRow[]) => void }) {
+  const { groups, counts, total } = todaysPatrolPerformance(rows);
+  return <div aria-label='Patrol performance today'>
+    <div className='flex items-center justify-between gap-2'>
+      <p className='mx-rail-heading'>Patrol Performance</p>
+      <span className='rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[11px] font-semibold text-cyan-200'>Total {loading ? '…' : total}</span>
+    </div>
+    <div className='mt-3 grid grid-cols-4 gap-2'>
+      {PATROL_PERFORMANCE_BUCKETS.map((bucket) => (
+        <button key={bucket} type='button' onClick={() => onOpen(bucket, groups[bucket])} className={'rounded-lg border px-1 py-2 text-center ' + PATROL_PERFORMANCE_STYLE[bucket].tone}>
+          <span className='block text-lg font-bold leading-none'>{loading ? '…' : counts[bucket]}</span>
+          <span className='mt-1 block text-[10px] font-semibold uppercase tracking-wide'>{PATROL_PERFORMANCE_STYLE[bucket].label}</span>
+        </button>
+      ))}
+    </div>
+  </div>;
+}
+
+function PatrolPerformanceList({ rows, bucket }: { rows: AssistantPatrolRow[]; bucket: PatrolPerformanceBucket }) {
+  if (!rows.length) return <p>No {PATROL_PERFORMANCE_STYLE[bucket].label.toLowerCase()} patrol sessions today.</p>;
+  const sorted = [...rows].sort((a, b) => new Date(a.scheduled_start ?? 0).getTime() - new Date(b.scheduled_start ?? 0).getTime());
+  return <div className='space-y-2'>
+    <p className='text-slate-300'>Period: Today ({sorted.length})</p>
+    {sorted.map((row) => <div key={row.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3 font-mono text-sm text-slate-100'>{patrolHeadline(row)}</div>)}
+  </div>;
+}

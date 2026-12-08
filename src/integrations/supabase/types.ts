@@ -94,6 +94,8 @@ export type Database = {
       }
       alerts: {
         Row: {
+          acknowledged_at: string | null
+          acknowledged_by: string | null
           checkpoint_id: string | null
           company_id: string
           created_at: string
@@ -107,16 +109,20 @@ export type Database = {
           location_lng: number | null
           message: string
           patrol_id: string | null
+          resolution_note: string | null
           resolved_at: string | null
           resolved_by: string | null
           resolved_source: string | null
           session_id: string | null
           severity: Database["public"]["Enums"]["incident_severity"] | null
           site_id: string | null
+          sos_event_id: string | null
           type: Database["public"]["Enums"]["alert_type"]
         }
         ComputedFields: never
         Insert: {
+          acknowledged_at?: string | null
+          acknowledged_by?: string | null
           checkpoint_id?: string | null
           company_id: string
           created_at?: string
@@ -130,15 +136,19 @@ export type Database = {
           location_lng?: number | null
           message: string
           patrol_id?: string | null
+          resolution_note?: string | null
           resolved_at?: string | null
           resolved_by?: string | null
           resolved_source?: string | null
           session_id?: string | null
           severity?: Database["public"]["Enums"]["incident_severity"] | null
           site_id?: string | null
+          sos_event_id?: string | null
           type: Database["public"]["Enums"]["alert_type"]
         }
         Update: {
+          acknowledged_at?: string | null
+          acknowledged_by?: string | null
           checkpoint_id?: string | null
           company_id?: string
           created_at?: string
@@ -152,12 +162,14 @@ export type Database = {
           location_lng?: number | null
           message?: string
           patrol_id?: string | null
+          resolution_note?: string | null
           resolved_at?: string | null
           resolved_by?: string | null
           resolved_source?: string | null
           session_id?: string | null
           severity?: Database["public"]["Enums"]["incident_severity"] | null
           site_id?: string | null
+          sos_event_id?: string | null
           type?: Database["public"]["Enums"]["alert_type"]
         }
         Relationships: [
@@ -2307,6 +2319,7 @@ export type Database = {
       incident_report_photos: {
         Row: {
           captured_at: string
+          client_media_id: string | null
           company_id: string
           content_type: string | null
           created_at: string
@@ -2319,11 +2332,13 @@ export type Database = {
           id: string
           media_type: string
           site_id: string | null
+          sos_event_id: string | null
           storage_path: string
         }
         ComputedFields: never
         Insert: {
           captured_at: string
+          client_media_id?: string | null
           company_id: string
           content_type?: string | null
           created_at?: string
@@ -2336,10 +2351,12 @@ export type Database = {
           id?: string
           media_type?: string
           site_id?: string | null
+          sos_event_id?: string | null
           storage_path: string
         }
         Update: {
           captured_at?: string
+          client_media_id?: string | null
           company_id?: string
           content_type?: string | null
           created_at?: string
@@ -2352,6 +2369,7 @@ export type Database = {
           id?: string
           media_type?: string
           site_id?: string | null
+          sos_event_id?: string | null
           storage_path?: string
         }
         Relationships: [
@@ -2391,6 +2409,7 @@ export type Database = {
           session_id: string | null
           severity: Database["public"]["Enums"]["incident_severity"]
           site_id: string | null
+          sos_event_id: string | null
           title: string
           updated_at: string
         }
@@ -2414,6 +2433,7 @@ export type Database = {
           session_id?: string | null
           severity?: Database["public"]["Enums"]["incident_severity"]
           site_id?: string | null
+          sos_event_id?: string | null
           title: string
           updated_at?: string
         }
@@ -2436,6 +2456,7 @@ export type Database = {
           session_id?: string | null
           severity?: Database["public"]["Enums"]["incident_severity"]
           site_id?: string | null
+          sos_event_id?: string | null
           title?: string
           updated_at?: string
         }

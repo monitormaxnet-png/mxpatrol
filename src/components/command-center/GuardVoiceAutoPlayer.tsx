@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Pause, Play, RotateCcw, SkipForward, Volume2, VolumeX } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
-import { nextVoiceQueue, rememberHandled } from '@/lib/voicePlaybackQueue';
+import { isScopedVoiceInsert, nextVoiceQueue, rememberHandled } from '@/lib/voicePlaybackQueue';
 
 type Row = { id: string; created_at?: string | null; captured_at?: string | null; device_identifier?: string | null; site_id?: string | null; storage_path?: string | null; media_type?: string | null; sos_event_id?: string | null };
 type Status = 'pending' | 'playing' | 'played' | 'skipped' | 'blocked' | 'error';
 
-const POLL_MS = 5_000;
+const POLL_MS = 60_000;
 const HANDLED_KEY = 'mxpatrol_voice_autoplay_handled';
 const ENABLED_KEY = 'mxpatrol_voice_autoplay_enabled';
 const LOCK_KEY = 'mxpatrol_voice_autoplay_lock';
@@ -37,7 +37,7 @@ export default function GuardVoiceAutoPlayer({ companyId, siteId, siteName }: { 
     queryKey: ['voice_autoplay_recent', companyId, siteId, sessionStart],
     enabled: !!companyId,
     refetchInterval: POLL_MS,
-    refetchIntervalInBackground: true,
+    refetchIntervalInBackground: false,
     queryFn: async () => {
       let q = (supabase as any).from('incident_report_photos')
         .select('id, created_at, captured_at, device_identifier, site_id, storage_path, media_type, sos_event_id')
@@ -50,6 +50,43 @@ export default function GuardVoiceAutoPlayer({ companyId, siteId, siteName }: { 
       return (data ?? []) as Row[];
     },
   });
+
+  const refetchRef = useRef(recent.refetch);
+  refetchRef.current = recent.refetch;
+  useEffect(() => {
+    if (!companyId) return;
+    let timer: number | undefined;
+    let subscribed = false;
+    const refresh = () => {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(() => {
+        timer = undefined;
+        void refetchRef.current();
+      }, 150);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') refresh(); };
+    const channel = supabase
+      .channel(`voice-recordings-${companyId}-${siteId ?? 'all'}-${Math.random().toString(36).slice(2)}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'incident_report_photos', filter: `company_id=eq.${companyId}` }, payload => {
+        if (isScopedVoiceInsert(payload.new, companyId, siteId)) refresh();
+      })
+      .subscribe(state => {
+        if (state === 'SUBSCRIBED') {
+          // Refetch on connection/reconnection to recover events missed during the initial fetch or disconnect.
+          subscribed = true;
+          refresh();
+        } else if (subscribed && state === 'CHANNEL_ERROR') {
+          // The visible-tab fallback remains active while realtime reconnects.
+          subscribed = false;
+        }
+      });
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      void supabase.removeChannel(channel);
+    };
+  }, [companyId, siteId]);
 
   useEffect(() => {
     if (!recent.data) return;

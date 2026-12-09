@@ -1,4 +1,5 @@
 # WhatsApp Meta migration
+- [x] Restore database connectivity and enable company-scoped recording updates with deduplicated playback and a slower visible-tab fallback.
 - [x] Implement signed Meta webhook and interactive replies while preserving Twilio until configuration.
 - [x] Generate tenant-scoped PDFs and deliver private media attachments.
 - [x] Test verification, menus, permissions, PDF delivery and failure handling: 75 tests passed; both services checked.

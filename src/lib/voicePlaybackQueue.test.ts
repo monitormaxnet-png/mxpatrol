@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextVoiceQueue, rememberHandled } from './voicePlaybackQueue';
+import { isScopedVoiceInsert, nextVoiceQueue, rememberHandled } from './voicePlaybackQueue';
 
 const start = Date.parse('2026-12-09T10:00:00Z');
 describe('guard voice auto-playback queue', () => {
@@ -23,5 +23,21 @@ describe('guard voice auto-playback queue', () => {
   });
   it('bounds the remembered list', () => {
     expect(rememberHandled(['a', 'b'], 'c', 2)).toEqual(['b', 'c']);
+  });
+  it('rejects realtime audio from another company', () => {
+    expect(isScopedVoiceInsert({ company_id: 'other', media_type: 'audio' }, 'mine', null)).toBe(false);
+    expect(isScopedVoiceInsert({ company_id: 'mine', media_type: 'audio' }, 'mine', null)).toBe(true);
+  });
+  it('rejects realtime audio outside the selected site', () => {
+    expect(isScopedVoiceInsert({ company_id: 'mine', site_id: 'other', media_type: 'audio' }, 'mine', 'selected')).toBe(false);
+    expect(isScopedVoiceInsert({ company_id: 'mine', site_id: 'selected', media_type: 'audio' }, 'mine', 'selected')).toBe(true);
+  });
+  it('does not treat a photo as a voice recording', () => {
+    expect(isScopedVoiceInsert({ company_id: 'mine', media_type: 'photo' }, 'mine', null)).toBe(false);
+  });
+  it('deduplicates simultaneous realtime and fallback arrivals', () => {
+    const row = { id: 'a', created_at: '2026-12-09T10:01:00Z' };
+    expect(nextVoiceQueue([row, row], start, new Set(), []).map(r => r.id)).toEqual(['a']);
+    expect(nextVoiceQueue([row], start, new Set(['a']), []).length).toBe(0);
   });
 });

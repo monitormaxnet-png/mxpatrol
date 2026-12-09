@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserRole } from "@/hooks/useUserRole";
+import { useCompanyId } from "@/hooks/usePatrolScanData";
 import { resolveSosAlert } from "@/lib/resolveSosAlert";
 import { playError, playPhotoCapture, playPhotoReceived } from "@/lib/feedbackSound";
 import {
@@ -79,6 +80,7 @@ const buildSosNotice = (alert: any): SosNotice => {
 export default function SystemFeedbackOverlay() {
   const { user } = useAuth();
   const { canManage } = useUserRole();
+  const { data: companyId } = useCompanyId();
   const [sosNotice, setSosNotice] = useState<SosNotice | null>(null);
   const [sosCount, setSosCount] = useState(0);
   const [sirenMuted, setSirenMuted] = useState(() => isSosSirenMuted());
@@ -227,7 +229,7 @@ export default function SystemFeedbackOverlay() {
   }, [sosNotice?.id]);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !companyId) return;
     const channel = supabase
       .channel("mxpatrol-system-feedback")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "alerts" }, (payload) => {
@@ -243,8 +245,9 @@ export default function SystemFeedbackOverlay() {
           window.setTimeout(() => setSosNotice(null), 400);
         }
       })
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "incident_report_photos" }, async (payload) => {
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "incident_report_photos", filter: `company_id=eq.${companyId}` }, async (payload) => {
         const photo = payload.new as any;
+        if (photo?.company_id !== companyId) return;
         const isAudio = photo?.media_type === "audio" || isAudioEvidencePath(photo?.storage_path);
         let signedUrl: string | null = null;
         if (photo?.storage_path) {
@@ -279,7 +282,7 @@ export default function SystemFeedbackOverlay() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [showPhoto, showSos, sosNotice?.id, user]);
+  }, [showPhoto, showSos, sosNotice?.id, user, companyId]);
 
   const activeSos = sosNotice && !sosNotice.resolved;
   const voiceElapsedMs = voiceNotice ? (voiceNotice.status === "recording" ? Math.min(60_000, Math.max(0, now - new Date(voiceNotice.timestamp).getTime())) : Math.max(0, voiceNotice.durationMs ?? 0)) : 0;

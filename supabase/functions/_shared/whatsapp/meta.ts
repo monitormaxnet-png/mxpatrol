@@ -1,4 +1,5 @@
 // Pure helpers are shared by the webhook, sender, and regression tests.
+import { reportFailure } from './report-errors.ts';
 export type MetaOption = { id: string; label: string };
 export type MetaMenu = { title?: string; lines: string[]; options?: MetaOption[]; footer?: string };
 export type MetaConfig = { token: string; phoneNumberId: string; version?: string };
@@ -99,14 +100,17 @@ export async function sendMetaPdf(config: MetaConfig, to: string, pdf: Blob, fil
   form.set("messaging_product", "whatsapp");
   form.set("type", "application/pdf");
   form.set("file", pdf, filename);
-  const uploaded = await metaRequest(config, `${config.phoneNumberId}/media`, { method: "POST", body: form }, fetcher);
-  if (typeof uploaded.id !== "string" || !/^\d+$/.test(uploaded.id)) throw new Error("Meta did not return a media ID");
+  let uploaded;
+  try {
+    uploaded = await metaRequest(config, `${config.phoneNumberId}/media`, { method: "POST", body: form }, fetcher);
+    if (typeof uploaded.id !== "string" || !/^\d+$/.test(uploaded.id)) throw new Error("Meta did not return a media ID");
+  } catch (error) { throw reportFailure('upload', error); }
   try {
     const base = metaMenuPayload(to, { lines: ["Report"] });
     return await sendMeta(config, { messaging_product: "whatsapp", to: base.to, type: "document", document: { id: uploaded.id, filename } }, fetcher);
   } catch (error) {
     try { await metaRequest(config, uploaded.id, { method: "DELETE" }, fetcher); }
     catch { console.warn("[WA] Meta media cleanup failed; check provider retention"); }
-    throw error;
+    throw reportFailure('delivery', error);
   }
 }

@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 const read = (file: string) => readFileSync(file, "utf8");
 
 describe("remaining partial item regressions", () => {
+  // Report execution, authorization and PDF validity are covered in reportAudit/reportAccess/reportEvidence tests.
+  // Obsolete file-location/markup assertions were removed when the renderer moved to _shared.
   it("keeps company registration and SOS resolution server-authorized", () => {
     const source = read("supabase/functions/_shared/management-actions.ts");
     expect(source).toContain("export async function createCompany");
@@ -156,77 +158,9 @@ describe("remaining partial item regressions", () => {
     expect(source).toContain("acknowledgeActivity(activityType)");
   });
 
-  it("filters report source rows by selected period before previewing or downloading PDFs", () => {
-    const commandCenter = read("src/pages/CommandCenter.tsx");
-    const reports = read("src/pages/Reports.tsx");
-    expect(commandCenter).toContain("const rows = periodRows('today');");
-    expect(commandCenter).toContain("scans: rows.scans");
-    expect(commandCenter).toContain("patrols: rows.sessions");
-    expect(commandCenter).toContain("alerts: rows.alerts");
-    expect(commandCenter).toContain("incidents: rows.incidents");
-    expect(commandCenter).toContain("datalogs: rows.dataLogs");
-    expect(commandCenter).not.toContain("scans: siteScans,\n        patrols: sitePatrols");
-    expect(reports).toContain("const dateRangeBounds = (range: DateRange)");
-    expect(reports).toContain('.gte("submitted_at", periodStart)');
-    expect(reports).toContain('.lte("submitted_at", periodEnd)');
-    expect(reports).toContain('.gte("created_at", periodStart).lte("created_at", periodEnd)');
-    expect(reports).toContain('.gte("captured_at", periodStart)');
-    expect(reports).toContain('.lte("captured_at", periodEnd)');
-    expect(reports).toContain("isWithinRange(scan.scanned_at, periodStart, periodEnd)");
-    expect(reports).toContain("isWithinRange(session.scheduled_start, periodStart, periodEnd)");
-    expect(reports).toContain("if (row.site_id) return row.site_id === siteId;");
-  });
-
-  it("uses the production TTECH MX Patrol branding asset in report previews and PDFs", () => {     const pdf = read("src/lib/mxPdfReports.ts");     const logo = read("src/components/branding/TTechMxPatrolLogo.tsx");     const branding = read("src/lib/reportBranding.ts");     expect(branding).toContain("/branding/ttech-mxpatrol-logo.png");     expect(logo).toContain("TTECH_MX_PATROL_LOGO_SRC");     expect(pdf).toContain("MX_PATROL_REPORT_LOGO_SRC = TTECH_MX_PATROL_LOGO_SRC");     expect(pdf).toContain("brand-logo");     expect(pdf).toContain("/ImLogo Do");     expect(pdf).toContain("/Subtype /Image");     expect(pdf).toContain("loadReportLogoForPdf");     expect(pdf).not.toContain("<div class=shield>MX</div>");     expect(pdf).not.toContain("pdfTextAt(x, y + maxHeight - 16, TTECH");   });
 
 
-  it("renders downloaded PDF reports as structured tables instead of flattened text", () => {
-    const pdf = read("src/lib/mxPdfReports.ts");
-    expect(pdf).toContain("type PdfTableModel");
-    expect(pdf).toContain("reportTableModel(input)");
-    expect(pdf).toContain("buildCheckpointScanMatrix(scans");
-    expect(pdf).toContain("buildDeviceScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) })");
-    expect(pdf).toContain("tableChunks(model, maxDataColumns)");
-    expect(pdf).toContain("pdfRect(x, page.y - rowHeight");
-    expect(pdf).toContain("wrapPdfText(cell");
-    expect(pdf).toContain('"Page " + (index + 1) + " of "');
-  });
-  it("contains generated report previews inside assistant and report panels", () => {
-    const commandCenter = read("src/pages/CommandCenter.tsx");
-    const reports = read("src/pages/Reports.tsx");
-    const pdf = read("src/lib/mxPdfReports.ts");
-    expect(commandCenter).toContain("function InlineReportPreview");
-    expect(commandCenter).toContain("max-h-[20rem]");
-    expect(commandCenter).toContain("Scrollable report preview");
-    expect(commandCenter).toContain("onBack={() => showMenu(mode === 'management' ? 'management_reports' : 'user_reports')}");
-    expect(commandCenter).toContain("w-full max-w-full rounded-2xl");
-    expect(reports).toContain("max-h-[72vh]");
-    expect(reports).toContain("Scrollable report area");
-    expect(reports).toContain("Back to Reports");
-    expect(pdf).toContain("position: sticky; top: 0");
-    expect(pdf).toContain("th:first-child, td:first-child");
-  });
 
 
-  it("keeps PDF reports inside MX Patrol and downloads without new tabs", () => {
-    const pdf = read("src/lib/mxPdfReports.ts");
-    const reports = read("src/pages/Reports.tsx");
-    const commandCenter = read("src/pages/CommandCenter.tsx");
-    expect(pdf).not.toContain("window.open");
-    expect(pdf).not.toContain("_blank");
-    expect(pdf).toContain("buildMxPdfReportResult");
-    expect(pdf).toContain("downloadMxPdfReport");
-    expect(pdf).toContain('pdf.startsWith("%PDF-")');
-    expect(pdf).toContain("new TextEncoder().encode(pdf)");
-    expect(pdf).toContain('type: "application/pdf"');
-    expect(pdf).toContain("ensurePdfFilename(filename)");
-    expect(pdf).toContain("URL.createObjectURL(pdfBlob)");
-    expect(reports).toContain("GeneratedReportPanel");
-    expect(reports).toContain("srcDoc={result.html}");
-    expect(reports).toContain("Download PDF");
-    expect(reports).not.toContain("Open PDF");
-    expect(commandCenter).toContain("InlineReportPreview");
-    expect(commandCenter).toContain("srcDoc={html}");
-    expect(commandCenter).not.toContain("openMxPdfReport");
-  });
+
 });

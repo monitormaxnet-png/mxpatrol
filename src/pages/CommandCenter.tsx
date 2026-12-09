@@ -50,6 +50,7 @@ import {
 } from '@/lib/assistantWorkflows';
 import { reportMenuItems } from '@/lib/assistantReportDefinitions';
 import { buildMxPdfReportHtml, downloadMxPdfReport, reportTypeFromAction, type MxPdfReportInput } from '@/lib/mxPdfReports';
+import { loadBrowserReportInput } from '@/lib/reportData';
 import { resolveSosAlert } from '@/lib/resolveSosAlert';
 import { setFeedbackSoundEnabled } from '@/lib/feedbackSound';
 import { startSosSiren, stopSosSiren } from '@/lib/sosSirenManager';
@@ -809,20 +810,12 @@ export default function CommandCenter() {
       if (action.startsWith('report:device_security:') && !isPlatformOwner) return addAssistant('OWNER ACCESS REQUIRED', <p>Only MX Patrol platform owners can access Device Security Reports.</p>);
       const reportType = reportTypeFromAction(action);
       if (!reportType) return addAssistant('REPORT UNAVAILABLE', <p>This report has been retired. Choose one of the six PDF reports from Reports.</p>);
-      const rows = periodRows('today');
-      const reportInput: MxPdfReportInput = {
-        type: reportType,
-        companyName: selectedCompanyName,
-        siteName: selectedSite,
-        periodLabel: PERIODS.today.label,
-        scans: rows.scans,
-        patrols: rows.sessions,
-        alerts: rows.alerts,
-        incidents: rows.incidents,
-        datalogs: rows.dataLogs,
-        checkpoints: siteCheckpoints,
-      };
-      return addAssistant('REPORT GENERATED', <InlineReportPreview title={reportTitle(action)} input={reportInput} onBack={() => showMenu(mode === 'management' ? 'management_reports' : 'user_reports')} />);
+      if (!activityCompanyId) return addAssistant('REPORT UNAVAILABLE', <p>Company access unavailable.</p>);
+      void loadBrowserReportInput({ companyId: activityCompanyId, siteId: selectedSiteId, type: reportType,
+        companyName: selectedCompanyName, siteName: selectedSite, period: 'today' })
+        .then(reportInput => addAssistant('REPORT GENERATED', <InlineReportPreview title={reportTitle(action)} input={reportInput} onBack={() => showMenu(mode === 'management' ? 'management_reports' : 'user_reports')} />))
+        .catch(error => addAssistant('REPORT UNAVAILABLE', <p>{error instanceof Error ? error.message : 'Report generation failed.'}</p>));
+      return;
     }
     if (action === 'saved_reports') return addAssistant('SAVED REPORTS - ' + selectedSite, <SavedReports jobs={siteReportJobs} loading={reportJobs.isLoading} />);
     if (action === 'generate_report') {

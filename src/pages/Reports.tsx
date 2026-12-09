@@ -35,8 +35,10 @@ import { TTechMxPatrolLogo } from "@/components/branding/TTechMxPatrolLogo";
 import { usePatrolSessionReports, usePatrolSessions, usePatrolTemplates } from "@/hooks/useScheduledPatrols";
 import { buildIncidentEvidencePackage, downloadBlob } from "@/lib/incidentEvidencePackage";
 import { MX_MANAGEMENT_PDF_REPORT_TYPES, buildMxPdfReportResult, downloadMxPdfReport, isRegisteredCheckpointScan, type MxPdfIncidentEvidence, type MxPdfReportInput, type MxPdfReportType } from "@/lib/mxPdfReports";
+import { loadBrowserReportInput } from '@/lib/reportData';
+import { reportWindow } from '../../supabase/functions/_shared/whatsapp/report-values';
 
-type DateRange = "today" | "7d" | "30d";
+type DateRange = "today" | "yesterday" | "7d" | "30d";
 type ReportTab = "all" | "generated" | "scheduled" | "pending" | "failed";
 type ReportFlowState = "selecting" | "generating" | "generated" | "error";
 type GeneratedReportResult = ReturnType<typeof buildMxPdfReportResult>;
@@ -97,13 +99,7 @@ const db = supabase as unknown as SupabaseQueryClient;
 const reportTypeLabels: Record<string, string> = Object.fromEntries(MX_MANAGEMENT_PDF_REPORT_TYPES.map((report) => [report.type, report.label]));
 
 const dateRangeBounds = (range: DateRange) => {
-  const from = new Date();
-  const to = new Date();
-  from.setHours(0, 0, 0, 0);
-  to.setHours(23, 59, 59, 999);
-  if (range === "7d") from.setDate(from.getDate() - 7);
-  if (range === "30d") from.setDate(from.getDate() - 30);
-  return { from: from.toISOString(), to: to.toISOString() };
+  return reportWindow(range);
 };
 
 const isWithinRange = (value: string | null | undefined, from: string, to: string) => Boolean(value && value >= from && value <= to);
@@ -111,7 +107,7 @@ const isWithinRange = (value: string | null | undefined, from: string, to: strin
 const titleCase = (value: string) => value.replace(/_/g, " ").replace(/\b\w/g, (char) => char.toUpperCase());
 const reportLabel = (type?: string | null) => reportTypeLabels[type ?? ""] ?? `${titleCase(type ?? "custom")} Report`;
 const formatTime = (value?: string | null) => value ? format(new Date(value), "dd MMM yyyy HH:mm") : "Not available";
-const rangeLabel = (range: DateRange) => range === "today" ? "Today" : range === "7d" ? "Last 7 Days" : "Last 30 Days";
+const rangeLabel = (range: DateRange) => reportWindow(range).label;
 const incidentNo = (incident: any) => `INC-${String(incident?.id ?? "UNKNOWN").slice(0, 8).toUpperCase()}`;
 const incidentEvidencePaths = (incident: any): string[] => String(incident?.description ?? "")
   .split(/[\r\n]+/)
@@ -431,12 +427,17 @@ const Reports = () => {
     return Array.from(counts.entries());
   }, [filteredReports]);
 
-  const handleGenerate = (overrideType?: MxPdfReportType) => {
+  const loadCompleteInput = async (type: MxPdfReportType) => {
+    if (!companyId) throw new Error('Company access unavailable');
+    return loadBrowserReportInput({ companyId, siteId, companyName, siteName: selectedSiteLabel, type,
+      period: dateRange, templateId: patrolTemplateId, checkpointId: datalogCheckpointId });
+  };
+  const handleGenerate = async (overrideType?: MxPdfReportType) => {
     setGenerating(true);
     setReportFlowState("generating");
     setReportError(null);
     try {
-      const result = buildMxPdfReportResult(buildPdfInput(overrideType));
+      const result = buildMxPdfReportResult(await loadCompleteInput(overrideType ?? reportType));
       setGeneratedReport(result);
       setReportFlowState("generated");
       toast.success("Report generated inside MX Patrol");
@@ -463,7 +464,7 @@ const Reports = () => {
   const handleDownloadIncidentPackage = async () => {
     setGenerating(true);
     try {
-      const blob = await buildIncidentEvidencePackage(buildPdfInput("incident"));
+      const blob = await buildIncidentEvidencePackage(await loadCompleteInput('incident'));
       downloadBlob(blob, `MX-Patrol-Incident-Package-${format(new Date(), "yyyyMMdd-HHmmss")}.zip`);
       toast.success("Incident package downloaded");
     } catch (error) {
@@ -532,6 +533,7 @@ const Reports = () => {
                 <SelectTrigger className="h-9 border-white/10 bg-slate-950/70 text-white"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="today">Today</SelectItem>
+                  <SelectItem value="yesterday">Yesterday</SelectItem>
                   <SelectItem value="7d">Last 7 Days</SelectItem>
                   <SelectItem value="30d">Last 30 Days</SelectItem>
                 </SelectContent>

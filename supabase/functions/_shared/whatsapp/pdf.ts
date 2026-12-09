@@ -1,3 +1,4 @@
+import { REPORT_TIMEZONE, friendlyName, elapsedSeconds, recordedData, reportSosStatus } from './report-values.ts';
 import { MX_PATROL_REPORT_BRANDING, MX_PATROL_REPORT_TAGLINE, TTECH_MX_PATROL_LOGO_SRC } from './report-branding.ts';
 export type MxPdfReportType = "checkpoint_scan" | "device_scan" | "patrol" | "sos" | "incident" | "datalog" | "scan_investigations";
 
@@ -35,6 +36,9 @@ export type MxPdfReportInput = {
   siteName: string;
   periodLabel: string;
   generatedAt?: Date;
+  periodFrom?: string;
+  periodTo?: string;
+  scheduledCheckpoints?: any[];
   scans?: any[];
   patrols?: any[];
   alerts?: any[];
@@ -58,7 +62,7 @@ export const MX_MANAGEMENT_PDF_REPORT_TYPES: Array<{ type: MxPdfReportType; labe
   { type: "scan_investigations", label: "Scan Investigations", action: "report:scan_investigations" },
 ];
 
-const TZ = "Africa/Johannesburg";
+const TZ = REPORT_TIMEZONE;
 export const MX_PATROL_REPORT_LOGO_SRC = TTECH_MX_PATROL_LOGO_SRC;
 
 
@@ -74,6 +78,7 @@ export function formatReportDateTime(value?: string | Date | null): string {
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    second: "2-digit",
     hour12: false,
     timeZone: TZ,
   }).format(date).replace(",", " -");
@@ -83,7 +88,7 @@ function reportTime(value?: string | null): string {
   if (!value) return "-";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "-";
-  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: TZ }).format(date);
+  return new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false, timeZone: TZ }).format(date);
 }
 
 function reportDate(value?: string | null): string {
@@ -113,7 +118,7 @@ function timeBucket(value?: string | null): string {
 }
 
 function checkpointName(row: any): string {
-  return row?.checkpoints?.name ?? row?.checkpoint_name_snapshot ?? row?.checkpoint_name ?? "Unassigned checkpoint";
+  return friendlyName(row?.checkpoints?.name ?? row?.checkpoint_name_snapshot ?? row?.checkpoint_name ?? "Unassigned checkpoint");
 }
 const STANDARD_REPORT_EXCLUDED_SCAN_STATUSES = new Set([
   "unregistered",
@@ -141,7 +146,7 @@ function registeredDatalogEntries(datalogs: any[]): any[] {
 }
 
 function deviceName(row: any): string {
-  return row?.device_identifier ?? row?.devices?.device_identifier ?? row?.device_name ?? row?.device_id ?? "Unknown device";
+  return row?.device_name ?? row?.devices?.device_name ?? row?.device_identifier ?? row?.devices?.device_identifier ?? row?.device_id ?? "Unknown device";
 }
 
 function incidentId(row: any): string {
@@ -226,7 +231,7 @@ function evidenceCounts(input: MxPdfReportInput, row: any) {
   return { photos: evidence.photos.length, audio: evidence.audio.length };
 }
 function siteName(row: any): string {
-  return row?.sites?.name ?? row?.site_name ?? row?.checkpoints?.sites?.name ?? "Unassigned site";
+  return friendlyName(row?.sites?.name ?? row?.site_name ?? row?.checkpoints?.sites?.name ?? "Unassigned site");
 }
 
 function statusText(value: unknown): string {
@@ -236,7 +241,7 @@ function statusText(value: unknown): string {
 const DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS = ["00:00", "01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00", "23:00"];
 
 function checkpointOptionName(checkpoint: any): string {
-  return String(checkpoint?.name ?? checkpoint?.checkpoint_name ?? checkpoint?.checkpoint_name_snapshot ?? "Checkpoint");
+  return friendlyName(checkpoint?.name ?? checkpoint?.checkpoint_name ?? checkpoint?.checkpoint_name_snapshot ?? "Checkpoint");
 }
 
 export function buildCheckpointScanMatrix(scans: any[], checkpoints: any[] = [], options: { oneDay?: boolean } = {}) {
@@ -302,6 +307,8 @@ function expectedCheckpointCount(row: any): number {
 function missedCheckpointCount(row: any): number {
   const explicit = row?.missed_checkpoint_count ?? row?.missed_checkpoints;
   if (explicit !== undefined && explicit !== null) return Number(explicit) || 0;
+  if (Array.isArray(row.checkpoints)) return row.checkpoints.filter((c: any) => c.status === "missed" && c.required !== false).length;
+  if (!["missed", "incomplete"].includes(String(row.status))) return 0;
   return Math.max(expectedCheckpointCount(row) - completedCheckpointCount(row), 0);
 }
 
@@ -318,82 +325,9 @@ function lateDuration(row: any): string {
 }
 
 function contentFor(input: MxPdfReportInput): { title: string; subtitle: string; html: string; totals: string } {
-  const rawScans = input.scans ?? [];
-  const scans = input.type === "scan_investigations" ? rawScans : registeredCheckpointScans(rawScans);
-  const patrols = input.patrols ?? [];
-  const alerts = input.alerts ?? [];
-  const incidents = input.incidents ?? [];
-  const datalogs = registeredDatalogEntries(input.datalogs ?? []);
-
-
-  if (input.type === "scan_investigations") {
-    const rows = scans.map((row, index) => [
-      String(index + 1),
-      escapeHtml(formatReportDateTime(row.scanned_at ?? row.created_at)),
-      escapeHtml(siteName(row)),
-      escapeHtml(deviceName(row)),
-      escapeHtml(checkpointName(row)),
-      escapeHtml(scanUid(row)),
-      escapeHtml(scanResult(row)),
-      escapeHtml(row.is_offline_sync ? "Yes" : "No"),
-      escapeHtml(scanSyncLabel(row)),
-    ]);
-    const summary = table(["#", "Date & Time", "Site", "Device", "Checkpoint", "NFC UID", "Result", "Offline", "Sync"], rows);
-    return { title: "Scan Investigations", subtitle: "Forensic scan log audit", html: summary, totals: "Total Scan Rows: " + rows.length + " | " + scanInvestigationSummary(scans) };
-  }
-
-
-  if (input.type === "checkpoint_scan") {
-    const matrix = buildCheckpointScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
-    return { title: "Checkpoint Scan Report", subtitle: "Checkpoint scans by time", html: matrixTable("Checkpoint", matrix.columns, matrix.rows), totals: `Total Checkpoints: ${matrix.rows.length}` };
-  }
-  if (input.type === "device_scan") {
-    const matrix = buildDeviceScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
-    return { title: "Device Scan Report", subtitle: "Device scans by checkpoint", html: matrixTable("Device", matrix.columns, matrix.rows), totals: `Total Devices: ${matrix.rows.length}` };
-  }
-  if (input.type === "patrol") {
-    const rows = patrols.map((row, index) => [
-      String(index + 1),
-      escapeHtml(row.patrol_name ?? row.patrol_routes?.name ?? row.patrol_templates?.name ?? "Patrol"),
-      escapeHtml(siteName(row)),
-      escapeHtml(reportDate(row.scheduled_start)),
-      escapeHtml(reportTime(row.scheduled_start)),
-      escapeHtml(reportTime(row.actual_start)),
-      escapeHtml(reportTime(row.actual_end ?? row.finalized_at ?? row.completed_at)),
-      escapeHtml(patrolReportStatus(row)),
-      escapeHtml(checkpointProgressLabel(row)),
-      escapeHtml(missedCheckpointCount(row)),
-      escapeHtml(lateDuration(row)),
-    ]);
-    return { title: "Patrol Report", subtitle: "Patrol performance summary", html: table(["#", "Patrol Name", "Site", "Date", "Scheduled Time", "Actual Start", "Completion Time", "Status", "Checkpoints", "Missed Checkpoints", "Late Time"], rows), totals: `Total Patrols: ${rows.length}` };
-  }
-  if (input.type === "sos") {
-    const sos = alerts.filter((alert) => String(alert.type ?? "").includes("panic") || String(alert.title ?? "").toLowerCase().includes("sos"));
-    const rows = sos.map((row, index) => [String(index + 1), escapeHtml(formatReportDateTime(row.created_at)), escapeHtml(siteName(row)), escapeHtml(deviceName(row)), escapeHtml(row.is_read ? "Resolved" : "Active"), escapeHtml(reportTime(row.acknowledged_at ?? row.updated_at)), escapeHtml(reportTime(row.resolved_at)), escapeHtml(row.duration_minutes ?? "-")]);
-    return { title: "SOS Report", subtitle: "SOS events and response", html: table(["#", "Date & Time", "Site", "Device", "SOS Status", "Response Time", "Resolved Time", "Duration"], rows), totals: `Total SOS: ${rows.length}` };
-  }
-  if (input.type === "incident") {
-    const rows = incidents.map((row, index) => {
-      const counts = evidenceCounts(input, row);
-      return [
-        String(index + 1),
-        escapeHtml(incidentId(row)),
-        escapeHtml(formatReportDateTime(row.created_at)),
-        escapeHtml(siteName(row)),
-        escapeHtml(deviceName(row)),
-        escapeHtml(row.incident_type ?? row.type ?? "Incident"),
-        escapeHtml(row.severity ?? row.priority ?? "Normal"),
-        escapeHtml(row.title ?? row.description ?? row.message ?? "-"),
-        escapeHtml(row.resolved ? "Resolved" : "Open"),
-        escapeHtml(reportTime(row.resolved_at ?? row.updated_at)),
-        escapeHtml(counts.photos),
-        escapeHtml(counts.audio),
-      ];
-    });
-    return { title: "Incident Report", subtitle: "Security incident details", html: table(["#", "Incident ID", "Date & Time", "Site", "Device", "Incident Type", "Priority", "Description", "Status", "Resolved Time", "Photos", "Audio"], rows), totals: `Total Incidents: ${rows.length}` };
-  }
-  const rows = datalogs.map((row, index) => [String(index + 1), escapeHtml(formatReportDateTime(row.submitted_at ?? row.created_at)), escapeHtml(siteName(row)), escapeHtml(row.checkpoints?.name ?? row.checkpoint_name ?? "Checkpoint"), escapeHtml(deviceName(row)), escapeHtml(row.datalog_value ?? row.responses_json?.datalog_value ?? row.responses_json?.value ?? "-")]);
-  return { title: "Datalog Report", subtitle: "Checkpoint datalog entries", html: table(["#", "Date & Time", "Site", "Checkpoint", "Device", "Datalog Text"], rows), totals: `Total Datalog Entries: ${rows.length}` };
+  const model = reportTableModel(input);
+  return { title: model.title, subtitle: model.subtitle, totals: model.totals,
+    html: table([model.firstHeader, ...model.headers], model.rows.map(row => row.map(cell => escapeHtml(cell).replace(/\n/g, '<br>')))) };
 }
 
 function buildIncidentEvidenceHtml(input: MxPdfReportInput): string {
@@ -438,7 +372,7 @@ export function buildMxPdfReportHtml(input: MxPdfReportInput): string {
     @page { size: A4 landscape; margin: 11mm; }
     * { box-sizing: border-box; }
     body { margin: 0; color: #08254a; font-family: Arial, Helvetica, sans-serif; background: #fff; overflow: auto; }
-    .page { min-height: 186mm; min-width: 980px; display: flex; flex-direction: column; }
+    .page { min-height: 186mm; width: 100%; min-width: 0; display: flex; flex-direction: column; }
     header { display: grid; grid-template-columns: 1fr 1.2fr; gap: 24px; align-items: start; border-bottom: 3px solid #0d477d; padding-bottom: 12px; }
     .brand { display: flex; align-items: center; min-height: 72px; }
     .brand-logo { width: 172px; max-height: 76px; object-fit: contain; object-position: left center; }
@@ -447,16 +381,16 @@ export function buildMxPdfReportHtml(input: MxPdfReportInput): string {
     .title { margin: 20px 0 12px; display: flex; justify-content: space-between; gap: 20px; }
     .title h2 { margin: 0; color: #0a2f5f; font-size: 24px; }
     .title p { margin: 3px 0 0; font-size: 14px; color: #064989; }
-    table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; table-layout: auto; font-size: 10px; }
-    th { position: sticky; top: 0; z-index: 3; min-width: 108px; background: #0a376a; color: #fff; padding: 8px 6px; text-align: left; border: 1px solid #7ea4c7; }
-    td { min-width: 108px; padding: 7px 6px; border: 1px solid #c8d8e8; vertical-align: top; color: #102a43; overflow-wrap: anywhere; word-break: normal; }
-    th:first-child, td:first-child { position: sticky; left: 0; min-width: 150px; max-width: 220px; z-index: 2; }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 10px; }
+    th { position: sticky; top: 0; z-index: 3; min-width: 0; background: #0a376a; color: #fff; padding: 8px 6px; text-align: left; border: 1px solid #7ea4c7; }
+    td { min-width: 0; padding: 7px 6px; border: 1px solid #c8d8e8; vertical-align: top; color: #102a43; overflow-wrap: anywhere; word-break: normal; }
+    th:first-child, td:first-child { position: sticky; left: 0; width: 16%; z-index: 2; }
     th:first-child { z-index: 4; }
     td:first-child { background: #fff; font-weight: 700; color: #08254a; }
     tbody tr:nth-child(even) td { background: #f6fbff; }
     tbody tr:nth-child(even) td:first-child { background: #f6fbff; }
     .totals { margin-top: 14px; padding: 10px 14px; background: #eef6fd; border-radius: 4px; font-weight: 800; color: #0a2f5f; }
-    .evidence-section { page-break-before: always; margin-top: 18px; }
+    .evidence-section { margin-top: 18px; }
     .section-title { display: flex; justify-content: space-between; gap: 18px; align-items: center; margin-bottom: 14px; padding: 10px 12px; background: #eef6fd; border-radius: 4px; }
     .section-title h2 { margin: 0; color: #0a2f5f; font-size: 22px; }
     .section-title p { margin: 3px 0 0; color: #064989; font-size: 12px; }
@@ -464,7 +398,7 @@ export function buildMxPdfReportHtml(input: MxPdfReportInput): string {
     .evidence-section h3 { margin: 14px 0 8px; color: #0a2f5f; font-size: 16px; }
     .photo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
     .photo-card { break-inside: avoid; border: 1px solid #c8d8e8; border-radius: 4px; padding: 8px; background: #fff; }
-    .photo-card img, .photo-empty { width: 100%; height: 118px; object-fit: cover; border-radius: 3px; background: #eef6fd; display: grid; place-items: center; color: #6d87a3; font-weight: 800; }
+    .photo-card img, .photo-empty { width: 100%; height: 118px; object-fit: contain; border-radius: 3px; background: #eef6fd; display: grid; place-items: center; color: #6d87a3; font-weight: 800; }
     .photo-card h4 { margin: 8px 0 4px; color: #0a2f5f; }
     .photo-card p { margin: 2px 0; font-size: 10px; color: #102a43; }
     .file-name { overflow-wrap: anywhere; color: #42627f !important; }
@@ -474,8 +408,9 @@ export function buildMxPdfReportHtml(input: MxPdfReportInput): string {
     .footer-brand { display: flex; align-items: center; gap: 12px; }
     .footer-brand img { width: 96px; height: auto; object-fit: contain; }
     .wave { height: 28px; margin-top: 10px; background: linear-gradient(160deg, transparent 0 45%, rgba(80, 169, 229, 0.22) 46% 100%); }
-    @media print { body { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
-  </style></head><body><main class="page"><header><div class="brand"><img class="brand-logo" src="${MX_PATROL_REPORT_LOGO_SRC}" alt="${MX_PATROL_REPORT_BRANDING.logoAlt}" /></div><div class="meta"><b>Company:</b><span>${escapeHtml(input.companyName)}</span><b>Site:</b><span>${escapeHtml(input.siteName)}</span><b>Report Type:</b><span>${escapeHtml(content.title)}</span><b>Report Period:</b><span>${escapeHtml(input.periodLabel)}</span><b>Generated On:</b><span>${escapeHtml(formatReportDateTime(generatedAt))}</span></div></header><section class="title"><div><h2>${escapeHtml(content.title)}</h2><p>${escapeHtml(content.subtitle)}</p></div><div>People | Sites | Security | Safer Tomorrow</div></section>${content.html}<div class="totals">${escapeHtml(content.totals)}</div>${evidenceHtml}<div class="wave"></div><footer><span class="footer-brand"><img src="${MX_PATROL_REPORT_LOGO_SRC}" alt="${MX_PATROL_REPORT_BRANDING.logoAlt}" /><span>${escapeHtml(MX_PATROL_REPORT_TAGLINE)}</span></span><span>Page 1 of 1</span></footer></main></body></html>`;
+    thead { display: table-header-group; } tr { break-inside: avoid; }
+    @media print { th, td { position: static !important; } body { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+  </style></head><body><main class="page"><header><div class="brand"><img class="brand-logo" src="${MX_PATROL_REPORT_LOGO_SRC}" alt="${MX_PATROL_REPORT_BRANDING.logoAlt}" /></div><div class="meta"><b>Company:</b><span>${escapeHtml(input.companyName)}</span><b>Site:</b><span>${escapeHtml(input.siteName)}</span><b>Report Type:</b><span>${escapeHtml(content.title)}</span><b>Report Period:</b><span>${escapeHtml(reportPeriodLabel(input))}</span><b>Generated On:</b><span>${escapeHtml(formatReportDateTime(generatedAt))}</span></div></header><section class="title"><div><h2>${escapeHtml(content.title)}</h2><p>${escapeHtml(content.subtitle)}</p></div><div>People | Sites | Security | Safer Tomorrow</div></section>${content.html}<div class="totals">${escapeHtml(content.totals)}</div>${evidenceHtml}<div class="wave"></div><footer><span class="footer-brand"><img src="${MX_PATROL_REPORT_LOGO_SRC}" alt="${MX_PATROL_REPORT_BRANDING.logoAlt}" /><span>${escapeHtml(MX_PATROL_REPORT_TAGLINE)}</span></span><span>Botswana local time (UTC+2)</span></footer></main></body></html>`;
 }
 
 function pdfEscape(value: unknown): string {
@@ -496,77 +431,79 @@ function reportFilename(input: MxPdfReportInput): string {
   return "MX-Patrol-" + type + "-Report-" + period + ".pdf";
 }
 
-function reportTableModel(input: MxPdfReportInput): PdfTableModel {
-  const content = contentFor(input);
-  const rawScans = input.scans ?? [];
-  const scans = input.type === "scan_investigations" ? rawScans : registeredCheckpointScans(rawScans);
+export function reportPeriodLabel(input: MxPdfReportInput): string {
+  return input.periodFrom && input.periodTo ? `${input.periodLabel}: ${formatReportDateTime(input.periodFrom)} to ${formatReportDateTime(input.periodTo)} (UTC+2)` : input.periodLabel;
+}
+export function responseDuration(row: any): number | null {
+  return elapsedSeconds(row.event_occurred_at ?? row.created_at, row.acknowledged_at);
+}
+function elapsedLabel(value: number | null): string {
+  if (value == null) return '-';
+  return value < 60 ? `${value}s` : `${Math.floor(value / 60)}m ${value % 60}s`;
+}
+export function reportTableModel(input: MxPdfReportInput): PdfTableModel {
+  const scans = input.type === 'scan_investigations' ? input.scans ?? [] : registeredCheckpointScans(input.scans ?? []);
   const patrols = input.patrols ?? [];
-  const alerts = input.alerts ?? [];
+  const sos = (input.alerts ?? []).filter(row => row.type === 'panic_button' || String(row.title ?? '').toLowerCase().includes('sos'));
   const incidents = input.incidents ?? [];
   const datalogs = registeredDatalogEntries(input.datalogs ?? []);
-
-  if (input.type === "scan_investigations") {
-    const evidence = scans.map((row, index) => [
-      "Scan #" + (index + 1),
-      "Forensic Fields",
-      String(row.id ?? "-"),
-      [
-        "UID: " + scanUid(row),
-        "Tag: " + statusText(row?.tag_status),
-        "Patrol: " + scanPatrolContext(row),
-        "GPS: " + scanGps(row),
-        "Datalog: " + datalogValue(row),
-        "Client scan: " + String(row?.client_scan_id ?? "-"),
-        "Created: " + formatReportDateTime(row?.created_at),
-        row?.manual_scan_reason ? "Manual reason: " + row.manual_scan_reason : null,
-      ].filter(Boolean).join(" | "),
-    ]);
-    return {
-      title: content.title,
-      subtitle: content.subtitle,
-      totals: content.totals,
-      orientation: "landscape",
-      firstHeader: "Scan #",
-      headers: ["Date & Time", "Device", "Site", "Checkpoint", "UID", "Result", "Offline"],
-      rows: scans.map((row, index) => [
-        String(index + 1),
-        formatReportDateTime(row.scanned_at ?? row.created_at),
-        deviceName(row),
-        siteName(row),
-        checkpointName(row),
-        scanUid(row),
-        scanResult(row),
-        row.is_offline_sync ? "Yes" : "No",
-      ]),
-      evidence,
-    };
+  const base = { orientation: 'landscape' as const, subtitle: 'Botswana local time (UTC+2)' };
+  if (input.type === 'checkpoint_scan') {
+    const matrix = buildDatedCheckpointMatrix(input);
+    return { ...base, title: 'Checkpoint Scan Report', totals: `Recorded Scans: ${scans.length} | Confirmed Missed: ${(input.scheduledCheckpoints ?? []).filter(c => c.status === 'missed' && c.required !== false).length} | - = No recorded scan; Missed = confirmed schedule result`, firstHeader: 'Checkpoint', headers: matrix.columns,
+      rows: matrix.rows.map(row => [row.label, ...row.cells.map(c => c.length ? c.join('\n') : '-')]), compactWide: matrix.columns.length === 24 && matrix.rows.length <= 10 };
   }
-
-  if (input.type === "checkpoint_scan") {
-    const matrix = buildCheckpointScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
-    return { title: content.title, subtitle: content.subtitle, totals: content.totals, orientation: "landscape", firstHeader: "Checkpoint", headers: matrix.columns, rows: matrix.rows.map((row) => [row.label, ...row.cells.map((cell) => cell.length ? cell.join("\n") : "-")]), compactWide: matrix.columns.length <= 24 && matrix.rows.length <= 10 };
-  }
-  if (input.type === "device_scan") {
+  if (input.type === 'device_scan') {
     const matrix = buildDeviceScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
-    return { title: content.title, subtitle: content.subtitle, totals: content.totals, orientation: "landscape", firstHeader: "Device", headers: matrix.columns, rows: matrix.rows.map((row) => [row.label, ...row.cells.map((cell) => cell.length ? cell.join("\n") : "-")]) };
+    return { ...base, title: 'Device Scan Report', totals: `Total Devices: ${matrix.rows.length} | Recorded Scans: ${scans.length}`, firstHeader: 'Device', headers: matrix.columns, rows: matrix.rows.map(r => [r.label, ...r.cells.map(c => c.join('\n') || '-')]) };
   }
-  if (input.type === "patrol") {
-    return { title: content.title, subtitle: content.subtitle, totals: content.totals, orientation: "landscape", firstHeader: "Patrol", headers: ["Site", "Date", "Scheduled Time", "Actual Start", "Completion Time", "Status", "Checkpoints", "Missed Checkpoints", "Late Time"], rows: patrols.map((row) => [row.patrol_name ?? row.patrol_routes?.name ?? row.patrol_templates?.name ?? "Patrol", siteName(row), reportDate(row.scheduled_start), reportTime(row.scheduled_start), reportTime(row.actual_start), reportTime(row.actual_end ?? row.finalized_at ?? row.completed_at), patrolReportStatus(row), checkpointProgressLabel(row), String(missedCheckpointCount(row)), lateDuration(row)]) };
+  if (input.type === 'patrol') {
+    const counts = ['Completed', 'Late', 'Incomplete', 'Missed'].map(status => `${status}: ${patrols.filter(r => patrolReportStatus(r) === status).length}`).join(' | ');
+    return { ...base, title: 'Patrol Report', totals: `Total Patrols: ${patrols.length} | ${counts}`, firstHeader: 'Patrol', headers: ['Site', 'Device', 'Date', 'Scheduled Time', 'Actual Start', 'Completion Time', 'Status', 'Checkpoints', 'Missed Checkpoints', 'Late Time'], rows: patrols.map(row => [friendlyName(row.patrol_name ?? row.schedule_name ?? row.route_name ?? row.template_name ?? row.patrol_routes?.name ?? row.patrol_templates?.name ?? 'Patrol'), siteName(row), deviceName(row), reportDate(row.scheduled_start), reportTime(row.scheduled_start), reportTime(row.actual_start), reportTime(row.actual_end ?? row.finalized_at ?? row.completed_at), patrolReportStatus(row), checkpointProgressLabel(row), String(missedCheckpointCount(row)), lateDuration(row)]) };
   }
-  if (input.type === "sos") {
-    const sos = alerts.filter((alert) => String(alert.type ?? "").includes("panic") || String(alert.title ?? "").toLowerCase().includes("sos"));
-    return { title: content.title, subtitle: content.subtitle, totals: content.totals, orientation: "portrait", firstHeader: "Date & Time", headers: ["Device", "Site", "Status", "Response", "Resolved"], rows: sos.map((row) => [formatReportDateTime(row.created_at), deviceName(row), siteName(row), row.is_read ? "Resolved" : "Active", reportTime(row.acknowledged_at ?? row.updated_at), reportTime(row.resolved_at)]) };
+  if (input.type === 'sos') {
+    const responses = sos.map(responseDuration).filter((n): n is number => n != null);
+    return { ...base, title: 'SOS Report', totals: `Total SOS: ${sos.length} | Triggered: ${sos.filter(r => reportSosStatus(r) === 'Triggered').length} | Acknowledged: ${sos.filter(r => reportSosStatus(r) === 'Acknowledged').length} | Resolved: ${sos.filter(r => reportSosStatus(r) === 'Resolved').length} | Average response: ${elapsedLabel(responses.length ? Math.round(responses.reduce((a,b) => a+b,0) / responses.length) : null)}`, firstHeader: 'Triggered Date & Time', headers: ['Device', 'Site', 'Status', 'Acknowledged Date & Time', 'Response Duration', 'Resolved Date & Time', 'Resolution Duration', 'Resolved By', 'Resolution Notes'], rows: sos.map(row => [formatReportDateTime(row.event_occurred_at ?? row.created_at), deviceName(row), siteName(row), reportSosStatus(row), formatReportDateTime(row.acknowledged_at), elapsedLabel(responseDuration(row)), formatReportDateTime(row.resolved_at), elapsedLabel(elapsedSeconds(row.event_occurred_at ?? row.created_at, row.resolved_at)), row.resolver_name ?? 'Not recorded', row.resolution_note ?? '-']) };
   }
-  if (input.type === "incident") {
-    const evidenceRows: string[][] = [];
-    incidents.forEach((row) => {
-      const evidence = incidentEvidenceFor(input, row);
-      evidence.photos.forEach((photo, index) => evidenceRows.push([incidentId(row), "Photo " + (index + 1), photo.filename ?? filenameFromPath(photo.storage_path), formatReportDateTime(photo.captured_at ?? photo.created_at ?? row.created_at)]));
-      evidence.audio.forEach((audio, index) => evidenceRows.push([incidentId(row), "Audio " + (index + 1), audio.filename ?? filenameFromPath(audio.storage_path), durationLabel(audio.duration_seconds)]));
+  if (input.type === 'incident') {
+    const evidence: string[][] = [];
+    incidents.forEach(row => {
+      const files = incidentEvidenceFor(input, row);
+      files.photos.forEach((photo, i) => evidence.push([incidentId(row), 'Photo ' + (i+1), photo.filename ?? filenameFromPath(photo.storage_path), formatReportDateTime(photo.captured_at ?? photo.created_at)]));
+      files.audio.forEach((audio, i) => evidence.push([incidentId(row), 'Audio ' + (i+1), audio.filename ?? filenameFromPath(audio.storage_path), durationLabel(audio.duration_seconds)]));
     });
-    return { title: content.title, subtitle: content.subtitle, totals: content.totals, orientation: "landscape", firstHeader: "Incident ID", headers: ["Date & Time", "Site", "Device", "Type", "Priority", "Description", "Status", "Photos", "Audio"], rows: incidents.map((row) => { const counts = evidenceCounts(input, row); return [incidentId(row), formatReportDateTime(row.created_at), siteName(row), deviceName(row), row.incident_type ?? row.type ?? "Incident", row.severity ?? row.priority ?? "Normal", row.title ?? row.description ?? row.message ?? "-", row.resolved ? "Resolved" : "Open", String(counts.photos), String(counts.audio)]; }), evidence: evidenceRows };
+    return { ...base, title: 'Incident Report', totals: `Total Incidents: ${incidents.length} | Open: ${incidents.filter(r => !r.resolved).length} | Resolved: ${incidents.filter(r => r.resolved).length}`, firstHeader: 'Incident ID', headers: ['Date & Time', 'Site', 'Device', 'Type', 'Priority', 'Description', 'Status', 'SOS Status', 'Photos', 'Audio'], rows: incidents.map(row => { const counts = evidenceCounts(input,row); return [incidentId(row), formatReportDateTime(row.event_occurred_at ?? row.created_at), siteName(row), deviceName(row), row.sos_event_id || /sos panic/i.test(row.title ?? '') ? 'SOS Panic' : friendlyName(row.incident_type ?? row.type ?? 'Incident'), friendlyName(row.severity ?? 'Normal'), row.description ?? row.title ?? '-', row.resolved ? 'Resolved' : 'Open', row.linked_sos ? reportSosStatus(row.linked_sos) : row.sos_event_id ? 'Not available' : '-', String(counts.photos), String(counts.audio)]; }), evidence };
   }
-  return { title: content.title, subtitle: content.subtitle, totals: content.totals, orientation: "portrait", firstHeader: "Date & Time", headers: ["Site", "Checkpoint", "Device", "Datalog Text"], rows: datalogs.map((row) => [formatReportDateTime(row.submitted_at ?? row.created_at), siteName(row), row.checkpoints?.name ?? row.checkpoint_name ?? "Checkpoint", deviceName(row), row.datalog_value ?? row.responses_json?.datalog_value ?? row.responses_json?.value ?? "-"]) };
+  if (input.type === 'scan_investigations') {
+    return { ...base, title: 'Scan Investigations', subtitle: 'Forensic scan log audit', totals: `Total Scan Rows: ${scans.length} | ${scanInvestigationSummary(scans)}`, firstHeader: 'Scan #', headers: ['Date & Time', 'Device', 'Site', 'Checkpoint', 'UID', 'Result', 'Offline'], rows: scans.map((row,i) => [String(i+1), formatReportDateTime(row.scanned_at), deviceName(row), siteName(row), checkpointName(row), scanUid(row), scanResult(row), row.is_offline_sync ? 'Yes' : 'No']), evidence: scans.map((row,i) => ['Scan #' + (i+1), 'Forensic Fields', String(row.id ?? '-'), ['UID: '+scanUid(row), 'Tag: '+statusText(row.tag_status), 'Patrol: '+scanPatrolContext(row), 'GPS: '+scanGps(row), 'Datalog: '+datalogValue(row), 'Client scan: '+String(row.client_scan_id ?? '-'), 'Created: '+formatReportDateTime(row.created_at), row.manual_scan_reason ? 'Manual reason: '+row.manual_scan_reason : null].filter(Boolean).join('\n')]) };
+  }
+  return { ...base, title: 'Datalog Report', totals: `Recorded Submissions: ${datalogs.length}`, firstHeader: 'Date & Time', headers: ['Site', 'Checkpoint', 'Device', 'Field Name', 'Verified Guard', 'Recorded Data'], rows: datalogs.map(row => [formatReportDateTime(row.submitted_at), siteName(row), checkpointName(row), deviceName(row), row.checkpoints?.data_log_label ?? row.field_label ?? 'Not configured', row.guard_name ?? 'Not recorded', recordedData(row)]) };
+}
+export function buildDatedCheckpointMatrix(input: MxPdfReportInput) {
+  const scans = registeredCheckpointScans(input.scans ?? []);
+  const scheduled = (input.scheduledCheckpoints ?? []).filter(c => c.required !== false);
+  const dayKey = (value: string) => new Date(new Date(value).getTime()+7200000).toISOString().slice(0,10);
+  const days = new Set<string>();
+  if (input.periodFrom && input.periodTo) {
+    for (let t = new Date(input.periodFrom).getTime(); t < new Date(input.periodTo).getTime(); t += 86400000) days.add(dayKey(new Date(t).toISOString()));
+  }
+  scans.forEach(s => days.add(dayKey(s.scanned_at)));
+  scheduled.filter(c => c.scheduled_at).forEach(c => days.add(dayKey(c.scheduled_at)));
+  if (!days.size) return buildCheckpointScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
+  const checkpoints = new Map<string, any>();
+  (input.checkpoints ?? []).forEach(c => checkpoints.set(c.id ?? checkpointOptionName(c), c));
+  scans.forEach(s => { const key = s.checkpoint_id; if (!checkpoints.has(key)) checkpoints.set(key, {id: key, name: checkpointName(s), site_id: s.site_id}); });
+  const rows: Array<{label: string; cells: string[][]}> = [];
+  for (const day of [...days].sort()) for (const [id, checkpoint] of checkpoints) {
+    const label = checkpointOptionName(checkpoint);
+    const repeated = [...checkpoints.values()].filter(c => checkpointOptionName(c) === label).length > 1;
+    const display = repeated ? `${checkpoint.site_name ?? checkpoint.site_id ?? 'Site'} / ${label}` : label;
+    const cells = DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS.map(() => [] as string[]);
+    scans.filter(s => s.checkpoint_id === id && dayKey(s.scanned_at) === day).forEach(s => cells[Number(reportTime(s.scanned_at).slice(0,2))].push(reportTime(s.scanned_at)));
+    scheduled.filter(c => c.checkpoint_id === id && c.scheduled_at && dayKey(c.scheduled_at) === day && c.status === 'missed').forEach(c => cells[Number(reportTime(c.scheduled_at).slice(0,2))].push('Missed'));
+    rows.push({ label: days.size > 1 ? day+' / '+display : display, cells });
+  }
+  return { columns: DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS, rows };
 }
 
 function wrapPdfText(value: unknown, maxChars: number): string[] {
@@ -583,7 +520,7 @@ function wrapPdfText(value: unknown, maxChars: number): string[] {
     });
     lines.push(line || "-");
   });
-  return lines.slice(0, 8);
+  return lines;
 }
 
 function pdfByteLength(value: string): number {
@@ -626,97 +563,71 @@ function tableChunks(model: PdfTableModel, maxDataColumns: number) {
 
 function buildTablePages(input: MxPdfReportInput, logo?: PdfReportLogo | null): { width: number; height: number; streams: string[] } {
   const model = reportTableModel(input);
-  const landscape = model.orientation === "landscape";
-  const width = landscape ? 842 : 595;
-  const height = landscape ? 595 : 842;
-  const margin = model.compactWide ? 22 : 34;
-  const top = height - margin;
-  const bottom = margin + 26;
-  const usableWidth = width - margin * 2;
-  const maxDataColumns = model.compactWide ? Math.max(1, model.headers.length) : landscape ? 6 : 4;
-  const chunks = tableChunks(model, maxDataColumns);
+  const width = model.orientation === 'landscape' ? 842 : 595;
+  const height = model.orientation === 'landscape' ? 595 : 842;
+  const margin = 28, usableWidth = width - margin * 2, bottom = 48;
   const streams: string[] = [];
-  const drawLogo = (x: number, y: number, maxWidth: number, maxHeight: number) => {
-    if (!logo) return "";
-    const scale = Math.min(maxWidth / logo.width, maxHeight / logo.height);
-    const imageWidth = logo.width * scale;
-    const imageHeight = logo.height * scale;
-    return "q\n" + imageWidth.toFixed(1) + " 0 0 " + imageHeight.toFixed(1) + " " + x.toFixed(1) + " " + y.toFixed(1) + " cm\n/ImLogo Do\nQ\n";
+  const addPage = () => {
+    let stream = pdfTextAt(margin, height-30, 'TTECH SOLUTIONS | MX PATROL', 12, true);
+    if (logo) stream += `q 100 0 0 32 ${width-135} ${height-50} cm /ImLogo Do Q\n`;
+    stream += pdfTextAt(margin,height-50,model.title,14,true);
+    const meta = ['Company: '+input.companyName+' | Site: '+friendlyName(input.siteName), 'Report Period: '+reportPeriodLabel(input), 'Generated: '+formatReportDateTime(input.generatedAt ?? new Date())];
+    let y = height-66;
+    for (const text of meta) for (const line of wrapPdfText(text,130)) { stream += pdfTextAt(margin,y,line,8); y -= 10; }
+    return {stream,y:y-14};
   };
-  const addPage = (chunkTitle: string) => {
-    let stream = "0.02 w\n";
-    stream += drawLogo(margin, top - 41, 132, 42);
-    stream += pdfTextAt(margin, top - 54, model.title + (chunkTitle ? " - " + chunkTitle : ""), model.compactWide ? 16 : 14, true);
-    stream += pdfTextAt(margin, top - 70, model.subtitle, model.compactWide ? 10 : 9);
-    stream += pdfTextAt(width - 255, top, "Company: " + input.companyName, 9, true);
-    stream += pdfTextAt(width - 255, top - 13, "Site: " + input.siteName, 9);
-    stream += pdfTextAt(width - 255, top - 26, "Report Period: " + input.periodLabel, 9);
-    stream += pdfTextAt(width - 255, top - 39, "Generated: " + formatReportDateTime(input.generatedAt ?? new Date()), 9);
-    stream += "0.75 0.82 0.90 RG " + margin + " " + (top - 82) + " " + usableWidth + " 0 m S\n0 0 0 RG\n";
-    return { stream, y: top - 104 };
-  };
-  chunks.forEach((chunk, chunkIndex) => {
-    const label = chunks.length > 1 ? "Columns " + (chunkIndex + 1) + " of " + chunks.length : "";
-    let page = addPage(label);
-    const colCount = chunk.headers.length;
-    const firstWidth = model.compactWide ? Math.min(170, Math.max(140, usableWidth * 0.22)) : Math.min(130, usableWidth * 0.25);
-    const otherWidth = (usableWidth - firstWidth) / Math.max(1, colCount - 1);
-    const widths = chunk.headers.map((_, index) => index === 0 ? firstWidth : otherWidth);
-    const headerHeight = model.compactWide ? 30 : 24;
+  const renderTable = (headers: string[], rows: string[][]) => {
+    let page = addPage();
+    const firstWidth = headers.length === 25 ? 140 : 115;
+    const widths = headers.map((_,i) => i === 0 ? firstWidth : (usableWidth-firstWidth)/Math.max(1,headers.length-1));
+    const compact = headers.length === 25;
+    const font = compact ? 6 : 8;
+    const headerLines = headers.map((h,i) => wrapPdfText(h,Math.max(4,Math.floor((widths[i]-8)/(font*0.6)))));
+    const headerHeight = Math.max(...headerLines.map(h => h.length))*9+10;
     const drawHeader = () => {
       let x = margin;
-      page.stream += "0.04 0.22 0.42 rg\n";
-      chunk.headers.forEach((header, index) => { page.stream += pdfRect(x, page.y - headerHeight, widths[index], headerHeight, true); x += widths[index]; });
-      page.stream += "1 1 1 rg\n";
-      x = margin;
-      chunk.headers.forEach((header, index) => { page.stream += pdfTextAt(x + (model.compactWide ? 3 : 4), page.y - (model.compactWide ? 19 : 15), header, model.compactWide ? 8.2 : 7.5, true); x += widths[index]; });
-      page.stream += "0 0 0 rg 0.65 0.72 0.80 RG\n";
+      headers.forEach((_,i) => {
+        page.stream += '0.04 0.22 0.42 rg\n'+pdfRect(x,page.y-headerHeight,widths[i],headerHeight,true)+'1 1 1 rg\n';
+        headerLines[i].forEach((line,j) => {page.stream += pdfTextAt(x+4,page.y-11-j*9,line,font,true);});
+        x += widths[i];
+      });
+      page.stream += '0 0 0 rg 0.65 0.72 0.80 RG\n';
       page.y -= headerHeight;
     };
+    const nextPage = () => { streams.push(page.stream); page = addPage(); drawHeader(); };
     drawHeader();
-    chunk.rows.forEach((row) => {
-      const wrapped = row.map((cell, index) => wrapPdfText(cell, index === 0 ? Math.max(16, Math.floor(widths[index] / 4.8)) : Math.max(5, Math.floor(widths[index] / 4.2))));
-      const rowHeight = model.compactWide ? Math.max(54, Math.max(...wrapped.map((lines) => lines.length)) * 10 + 18) : Math.max(22, Math.max(...wrapped.map((lines) => lines.length)) * 9 + 10);
-      if (page.y - rowHeight < bottom) {
-        streams.push(page.stream);
-        page = addPage(label);
-        drawHeader();
+    const effectiveRows = rows.length ? rows : [['No records match this report.', ...headers.slice(1).map(() => '-')]];
+    for (const row of effectiveRows) {
+      const lines = headers.map((_,i) => wrapPdfText(row[i] ?? '-', Math.max(4,Math.floor((widths[i]-8)/(font*0.6)))));
+      let offset = 0, count = Math.max(...lines.map(l => l.length));
+      while (offset < count) {
+        let available = Math.floor((page.y-bottom-10)/10);
+        if (available < 1) { nextPage(); available = Math.floor((page.y-bottom-10)/10); }
+        // Ordinary rows stay together; oversized rows continue, without dropping lines.
+        if (offset === 0 && count > available && count <= Math.floor((height-170-bottom-headerHeight)/10)) { nextPage(); available = Math.floor((page.y-bottom-10)/10); }
+        const take = Math.min(count-offset,available), rowHeight = take*10+10;
+        let x = margin;
+        lines.forEach((cell,i) => {
+          page.stream += pdfRect(x,page.y-rowHeight,widths[i],rowHeight);
+          const part = cell.slice(offset,offset+take);
+          // Repeat the identifying column on continuation pages.
+          const visible = i === 0 && offset > 0 && !part.length ? cell.slice(0,1) : part;
+          visible.forEach((line,j) => {page.stream += pdfTextAt(x+4,page.y-12-j*10,line,font,i===0);});
+          x += widths[i];
+        });
+        page.y -= rowHeight; offset += take;
+        if (offset < count) nextPage();
       }
-      let x = margin;
-      wrapped.forEach((lines, colIndex) => {
-        page.stream += pdfRect(x, page.y - rowHeight, widths[colIndex], rowHeight);
-        lines.forEach((line, lineIndex) => { page.stream += pdfTextAt(x + (model.compactWide ? 3 : 4), page.y - (model.compactWide ? 29 : 11) - lineIndex * (model.compactWide ? 10 : 9), line, model.compactWide ? (colIndex === 0 ? 8.8 : 8.4) : 7.2, colIndex === 0); });
-        x += widths[colIndex];
-      });
-      page.y -= rowHeight;
-    });
-    page.stream += pdfTextAt(margin, Math.max(bottom - 4, page.y - (model.compactWide ? 12 : 16)), model.totals, model.compactWide ? 10 : 9, true);
+    }
+    for (const line of wrapPdfText(model.totals,130)) {
+      if (page.y-14 < bottom) nextPage();
+      page.stream += pdfTextAt(margin,page.y-14,line,8,true); page.y -= 14;
+    }
     streams.push(page.stream);
-  });
-  if (model.evidence?.length) {
-    let page = addPage("Evidence");
-    const evidence = { headers: ["Incident", "Evidence", "File", "Time / Duration"], rows: model.evidence };
-    const widths = [100, 80, usableWidth - 300, 120];
-    const headerHeight = 24;
-    let x = margin;
-    page.stream += "0.04 0.22 0.42 rg\n";
-    evidence.headers.forEach((header, index) => { page.stream += pdfRect(x, page.y - headerHeight, widths[index], headerHeight, true); x += widths[index]; });
-    page.stream += "1 1 1 rg\n";
-    x = margin;
-    evidence.headers.forEach((header, index) => { page.stream += pdfTextAt(x + 4, page.y - 15, header, 7.5, true); x += widths[index]; });
-    page.stream += "0 0 0 rg 0.65 0.72 0.80 RG\n";
-    page.y -= headerHeight;
-    evidence.rows.forEach((row) => {
-      const wrapped = row.map((cell, index) => wrapPdfText(cell, Math.max(8, Math.floor(widths[index] / 4.2))));
-      const rowHeight = Math.max(22, Math.max(...wrapped.map((lines) => lines.length)) * 9 + 10);
-      if (page.y - rowHeight < bottom) { streams.push(page.stream); page = addPage("Evidence"); }
-      let x = margin;
-      wrapped.forEach((lines, colIndex) => { page.stream += pdfRect(x, page.y - rowHeight, widths[colIndex], rowHeight); lines.forEach((line, lineIndex) => { page.stream += pdfTextAt(x + 4, page.y - 11 - lineIndex * 9, line, 7.2, colIndex === 0); }); x += widths[colIndex]; });
-      page.y -= rowHeight;
-    });
-    streams.push(page.stream);
-  }
-  return { width, height, streams: streams.map((stream, index) => stream + drawLogo(margin, 12, 82, 18) + pdfTextAt(margin + 96, 18, MX_PATROL_REPORT_TAGLINE, 7) + pdfTextAt(width - 100, 18, "Page " + (index + 1) + " of " + streams.length, 8)) };
+  };
+  for (const chunk of tableChunks(model,model.compactWide ? 24 : 6)) renderTable(chunk.headers,chunk.rows);
+  if (model.evidence?.length) renderTable(['Incident','Evidence','File','Time / Duration'],model.evidence);
+  return {width,height,streams:streams.map((stream,i) => stream+pdfTextAt(margin,20,MX_PATROL_REPORT_TAGLINE,8)+pdfTextAt(width-100,20,`Page ${i+1} of ${streams.length}`,8))};
 }
 
 export function buildMxPdfReportBlob(input: MxPdfReportInput, logo?: PdfReportLogo | null): Blob {

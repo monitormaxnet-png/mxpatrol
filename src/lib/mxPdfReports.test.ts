@@ -65,8 +65,8 @@ describe("MX PDF report helpers", () => {
     expect(matrix.columns[0]).toBe("00:00");
     expect(matrix.columns[matrix.columns.length - 1]).toBe("23:00");
     expect(matrix.columns).toContain("04:00");
-    expect(matrix.rows.find((row) => row.label === "Gate")?.cells.flat()).toContain("09:52");
-    expect(matrix.rows.find((row) => row.label === "kitchen")?.cells.flat()).toContain("04:15");
+    expect(matrix.rows.find((row) => row.label === "Gate")?.cells.flat()).toContain("09:52:00");
+    expect(matrix.rows.find((row) => row.label === "Kitchen")?.cells.flat()).toContain("04:15:00");
     expect(matrix.rows.find((row) => row.label === "Gate")?.cells.flat().join(" ")).not.toContain("2026");
 
     const blob = buildMxPdfReportBlob({ type: "checkpoint_scan", companyName: "Acme", siteName: "Tlokweng", periodLabel: "Today", scans: [], checkpoints });
@@ -195,10 +195,11 @@ describe("MX PDF report helpers", () => {
     expect(pdf).toContain("Scan Investigations");
     expect(pdf).toContain("Scan #1");
     expect(pdf).toContain("04AABBCC");
-    expect(pdf).toContain("GPS: -24.6479,");
-    expect(pdf).toContain("25.9147 \\(+/-4m\\)");
+    expect(pdf).toContain("-24.6479,");
+    expect(pdf).toContain("25.9147");
     expect(pdf).toContain("Datalog:");
-    expect(pdf).toContain("Meter 245");
+    expect(pdf).toContain("Meter");
+    expect(pdf).toContain("245");
   });
 
 

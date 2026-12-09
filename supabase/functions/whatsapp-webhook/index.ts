@@ -47,6 +47,7 @@ import {
 
 import { verifyMetaSignature, verifyMetaChallenge, parseMetaPayload, metaMenuPayload, sendMeta, sendMetaPdf, type MetaInbound } from "../_shared/whatsapp/meta.ts";
 import { generateWhatsAppPdf, pdfTypeForAction } from "./lib/pdf-reports.ts";
+import { reportFailureMessage, reportFailureStage } from '../_shared/whatsapp/report-errors.ts';
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
 
 const corsHeaders = {
@@ -675,9 +676,10 @@ async function runSelection(ctx: Ctx, id: string): Promise<OutMessage | null> {
         try {
           report = await generateWhatsAppPdf(ctx.client, ctx.identity, siteId, pendingReportAction, id as "today" | "yesterday" | "week");
           documentId = await sendMetaPdf(config, ctx.identity.phone, report.blob, report.filename);
-        } catch {
+        } catch (error) {
           // Keep the pending selection so a fresh user message can retry safely.
-          return { title: "REPORT UNAVAILABLE", lines: ["The PDF could not be sent. Choose a shorter period or try again."], options: reportDateRangeMenu(pendingReportAction).options, menuKey: "report_date_range" };
+          console.error('[WA] report failure', { stage: reportFailureStage(error), type: pdfTypeForAction(pendingReportAction) });
+          return { title: "REPORT UNAVAILABLE", lines: [reportFailureMessage(error)], options: reportDateRangeMenu(pendingReportAction).options, menuKey: "report_date_range" };
         }
         const nextTemporary = { ...(ctx.session.temporary_data ?? {}) };
         delete nextTemporary.pending_report_action;

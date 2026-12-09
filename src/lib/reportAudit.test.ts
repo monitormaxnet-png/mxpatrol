@@ -40,9 +40,8 @@ describe('Audited reporting rules', () => {
   it('never fabricates negative elapsed times', () => expect(elapsedSeconds('2026-12-09T06:13:00Z',now.toISOString())).toBeNull());
   it('checkpoint scan report never shows missed status indicators', () => {
     const matrix = buildDatedCheckpointMatrix({...base,type:'checkpoint_scan',periodFrom:'2026-12-07T22:00:00Z',periodTo:'2026-12-09T06:12:00Z',checkpoints:[{id:'gate',name:'Main Gate'}],scans:[],scheduledCheckpoints:[{checkpoint_id:'gate',required:true,status:'missed',scheduled_at:'2026-12-08T06:00:00Z'}]});
-    expect(matrix.rows).toHaveLength(2);
-    expect(matrix.rows[0].cells.flat()).toEqual([]);
-    expect(matrix.rows[1].cells.flat()).toEqual([]);
+    expect(matrix.rows.map(r => r.label)).toEqual(['Date: 08 Dec 2026','Main Gate','Date: 09 Dec 2026','Main Gate']);
+    expect(matrix.rows.flatMap(r => r.cells.flat())).toEqual([]);
     expect(matrix.columns).toHaveLength(24);
   });
   it('preserves every timestamp in the same hour', () => {

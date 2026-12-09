@@ -466,8 +466,8 @@ export function reportTableModel(input: MxPdfReportInput): PdfTableModel {
   const base = { orientation: 'landscape' as const, subtitle: 'Botswana local time (UTC+2)' };
   if (input.type === 'checkpoint_scan') {
     const matrix = buildDatedCheckpointMatrix(input);
-    return { ...base, title: 'Checkpoint Scan Report', subtitle: 'Checkpoint scans by time', totals: `Total Checkpoints: ${new Set(matrix.rows.map(row => row.label.replace(/^\d{4}-\d{2}-\d{2} \/ /, ''))).size}`, firstHeader: 'Checkpoint', headers: matrix.columns,
-      rows: matrix.rows.map(row => [row.label, ...row.cells.map(c => c.length ? c.join('\n') : ' ')]), compactWide: matrix.columns.length === 24 && matrix.rows.length <= 10 };
+    return { ...base, title: 'Checkpoint Scan Report', subtitle: 'Checkpoint scans by time', totals: `Total Checkpoints: ${new Set(matrix.rows.filter(row => !row.label.startsWith(DATE_ROW)).map(row => row.label)).size}`, firstHeader: 'Checkpoint', headers: matrix.columns,
+      rows: matrix.rows.map(row => [row.label, ...row.cells.map(c => c.length ? c.join('\n') : '')]), compactWide: true };
   }
   if (input.type === 'device_scan') {
     const matrix = buildDeviceScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
@@ -495,6 +495,7 @@ export function reportTableModel(input: MxPdfReportInput): PdfTableModel {
   }
   return { ...base, title: 'Datalog Report', totals: `Recorded Submissions: ${datalogs.length}`, firstHeader: 'Date & Time', headers: ['Site', 'Checkpoint', 'Device', 'Field Name', 'Verified Guard', 'Recorded Data'], rows: datalogs.map(row => [formatReportDateTime(row.submitted_at), siteName(row), checkpointName(row), deviceName(row), row.checkpoints?.data_log_label ?? row.field_label ?? 'Not configured', row.guard_name ?? 'Not recorded', recordedData(row)]) };
 }
+export const DATE_ROW = 'Date: ';
 export function buildDatedCheckpointMatrix(input: MxPdfReportInput) {
   const scans = registeredCheckpointScans(input.scans ?? []);
   const scheduled = (input.scheduledCheckpoints ?? []).filter(c => c.required !== false);
@@ -510,13 +511,16 @@ export function buildDatedCheckpointMatrix(input: MxPdfReportInput) {
   (input.checkpoints ?? []).forEach(c => checkpoints.set(c.id ?? checkpointOptionName(c), c));
   scans.forEach(s => { const key = s.checkpoint_id; if (!checkpoints.has(key)) checkpoints.set(key, {id: key, name: checkpointName(s), site_id: s.site_id}); });
   const rows: Array<{label: string; cells: string[][]}> = [];
-  for (const day of [...days].sort()) for (const [id, checkpoint] of checkpoints) {
+  for (const day of [...days].sort()) {
+  if (days.size > 1) rows.push({ label: DATE_ROW + reportDate(day + 'T12:00:00Z'), cells: DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS.map(() => []) });
+  for (const [id, checkpoint] of checkpoints) {
     const label = checkpointOptionName(checkpoint);
     const repeated = [...checkpoints.values()].filter(c => checkpointOptionName(c) === label).length > 1;
     const display = repeated ? `${checkpoint.sites?.name ?? checkpoint.site_name ?? 'Site'} / ${label}` : label;
     const cells = DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS.map(() => [] as string[]);
     scans.filter(s => s.checkpoint_id === id && dayKey(s.scanned_at) === day).forEach(s => cells[Number(reportTime(s.scanned_at).slice(0,2))].push(reportTime(s.scanned_at)));
-    rows.push({ label: days.size > 1 ? day+' / '+display : display, cells });
+    rows.push({ label: display, cells });
+  }
   }
   return { columns: DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS, rows };
 }
@@ -593,19 +597,19 @@ function buildTablePages(input: MxPdfReportInput, logo?: PdfReportLogo | null): 
   };
   const renderTable = (headers: string[], rows: string[][]) => {
     let page = addPage();
-    const firstWidth = headers.length === 25 ? 140 : 115;
+    const firstWidth = headers.length === 25 ? 114 : 115;
     const weight = (h: string) => h === 'Description' ? 3.2 : ['Photos','Audio','Priority','Status','SOS Status'].includes(h) ? 0.6 : 1;
     const totalWeight = headers.slice(1).reduce((sum,h) => sum + weight(h), 0) || 1;
     const widths = headers.map((h,i) => i === 0 ? firstWidth : (usableWidth-firstWidth)*weight(h)/totalWeight);
     const compact = headers.length === 25;
-    const font = compact ? 6 : 8;
-    const headerLines = headers.map((h,i) => wrapPdfText(h,Math.max(4,Math.floor((widths[i]-8)/(font*0.6)))));
+    const font = compact ? 5.5 : 8, pad = compact ? 2 : 4, cw = compact ? 0.5 : 0.6, lh = compact ? 7 : 10;
+    const headerLines = headers.map((h,i) => wrapPdfText(h,Math.max(4,Math.floor((widths[i]-pad*2)/(font*cw)))));
     const headerHeight = Math.max(...headerLines.map(h => h.length))*9+10;
     const drawHeader = () => {
       let x = margin;
       headers.forEach((_,i) => {
         page.stream += '0.04 0.22 0.42 rg\n'+pdfRect(x,page.y-headerHeight,widths[i],headerHeight,true)+'1 1 1 rg\n';
-        headerLines[i].forEach((line,j) => {page.stream += pdfTextAt(x+4,page.y-11-j*9,line,font,true);});
+        headerLines[i].forEach((line,j) => {page.stream += pdfTextAt(x+pad,page.y-11-j*9,line,font,true);});
         x += widths[i];
       });
       page.stream += '0 0 0 rg 0.65 0.72 0.80 RG\n';
@@ -615,21 +619,26 @@ function buildTablePages(input: MxPdfReportInput, logo?: PdfReportLogo | null): 
     drawHeader();
     const effectiveRows = rows.length ? rows : [['No records match this report.', ...headers.slice(1).map(() => '-')]];
     for (const row of effectiveRows) {
-      const lines = headers.map((_,i) => wrapPdfText(row[i] ?? '-', Math.max(4,Math.floor((widths[i]-8)/(font*0.6)))));
+      if (compact && String(row[0]).startsWith(DATE_ROW)) {
+        if (page.y-bottom-14 < lh*2+8) nextPage();
+        page.stream += '0.93 0.96 0.99 rg\n'+pdfRect(margin,page.y-12,usableWidth,12,true)+'0 0 0 rg\n'+pdfRect(margin,page.y-12,usableWidth,12)+pdfTextAt(margin+pad,page.y-9,row[0],7,true);
+        page.y -= 12; continue;
+      }
+      const lines = headers.map((_,i) => compact && i > 0 && !String(row[i] ?? '').trim() ? [''] : wrapPdfText(row[i] ?? '-', Math.max(4,Math.floor((widths[i]-pad*2)/(font*cw)))));
       let offset = 0, count = Math.max(...lines.map(l => l.length));
       while (offset < count) {
-        let available = Math.floor((page.y-bottom-10)/10);
-        if (available < 1) { nextPage(); available = Math.floor((page.y-bottom-10)/10); }
+        let available = Math.floor((page.y-bottom-10)/lh);
+        if (available < 1) { nextPage(); available = Math.floor((page.y-bottom-10)/lh); }
         // Ordinary rows stay together; oversized rows continue, without dropping lines.
-        if (offset === 0 && count > available && count <= Math.floor((height-170-bottom-headerHeight)/10)) { nextPage(); available = Math.floor((page.y-bottom-10)/10); }
-        const take = Math.min(count-offset,available), rowHeight = take*10+10;
+        if (offset === 0 && count > available && count <= Math.floor((height-170-bottom-headerHeight)/lh)) { nextPage(); available = Math.floor((page.y-bottom-10)/lh); }
+        const take = Math.min(count-offset,available), rowHeight = take*lh+(compact ? 5 : 10);
         let x = margin;
         lines.forEach((cell,i) => {
           page.stream += pdfRect(x,page.y-rowHeight,widths[i],rowHeight);
           const part = cell.slice(offset,offset+take);
           // Repeat the identifying column on continuation pages.
           const visible = i === 0 && offset > 0 && !part.length ? cell.slice(0,1) : part;
-          visible.forEach((line,j) => {page.stream += pdfTextAt(x+4,page.y-12-j*10,line,font,i===0);});
+          visible.forEach((line,j) => {page.stream += (line ? pdfTextAt(x+pad,page.y-(compact?8:12)-j*lh,line,font,i===0) : '');});
           x += widths[i];
         });
         page.y -= rowHeight; offset += take;

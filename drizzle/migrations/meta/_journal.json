@@ -64,6 +64,13 @@
       "when": 1796748428789,
       "tag": "0008_signup_least_privilege_and_profile_insert_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796784238857,
+      "tag": "0009_guard_photos_company_scoped_read",
+      "breakpoints": true
     }
   ]
 }

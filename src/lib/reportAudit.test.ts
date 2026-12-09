@@ -24,6 +24,10 @@ function mockClient(records: Record<string, any[]> = {}, failTable?: string) {
   }, storage: { from: () => ({ createSignedUrl: async (path: string) => ({data:{signedUrl:'https://evidence.test/'+path},error:null}) }) } };
 }
 describe('Audited reporting rules', () => {
+  it('incident descriptions drop UUIDs, hold durations and raw timestamps', async () => {
+    const { cleanIncidentDescription } = await import('../../supabase/functions/_shared/whatsapp/pdf');
+    expect(cleanIncidentDescription({description:'SOS panic alert triggered from RG360 at Tlokweng. event_id: 3f2a1b4c-1111-2222-3333-444455556666 held for 3.2s at 2026-12-06T05:59:08Z'})).toBe('SOS panic alert triggered from RG360 at Tlokweng.');
+  });
   it('uses Botswana midnight for Today', () => expect(reportWindow('today',now).from).toBe('2026-12-08T22:00:00.000Z'));
   it('Yesterday ends at exclusive Botswana midnight', () => expect(reportWindow('yesterday',now)).toMatchObject({from:'2026-12-07T22:00:00.000Z',to:'2026-12-08T22:00:00.000Z'}));
   it('Last 7 Days includes exactly seven calendar days', () => expect(reportWindow('week',now).from).toBe('2026-12-02T22:00:00.000Z'));
@@ -34,10 +38,10 @@ describe('Audited reporting rules', () => {
     expect(responseDuration({created_at:now.toISOString(),updated_at:now.toISOString()})).toBeNull();
   });
   it('never fabricates negative elapsed times', () => expect(elapsedSeconds('2026-12-09T06:13:00Z',now.toISOString())).toBeNull());
-  it('keeps missing scans separate from confirmed schedule misses', () => {
+  it('checkpoint scan report never shows missed status indicators', () => {
     const matrix = buildDatedCheckpointMatrix({...base,type:'checkpoint_scan',periodFrom:'2026-12-07T22:00:00Z',periodTo:'2026-12-09T06:12:00Z',checkpoints:[{id:'gate',name:'Main Gate'}],scans:[],scheduledCheckpoints:[{checkpoint_id:'gate',required:true,status:'missed',scheduled_at:'2026-12-08T06:00:00Z'}]});
     expect(matrix.rows).toHaveLength(2);
-    expect(matrix.rows[0].cells[8]).toEqual(['Missed']);
+    expect(matrix.rows[0].cells.flat()).toEqual([]);
     expect(matrix.rows[1].cells.flat()).toEqual([]);
     expect(matrix.columns).toHaveLength(24);
   });

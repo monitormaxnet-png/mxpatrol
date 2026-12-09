@@ -244,6 +244,22 @@ function checkpointOptionName(checkpoint: any): string {
   return friendlyName(checkpoint?.name ?? checkpoint?.checkpoint_name ?? checkpoint?.checkpoint_name_snapshot ?? "Checkpoint");
 }
 
+export function cleanIncidentDescription(row: any): string {
+  const raw = String(row?.description ?? row?.title ?? '');
+  const cleaned = raw
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?\b/g, '')
+    .replace(/\b(held|hold(?: duration)?|button held)\s*(for)?\s*:?\s*\d+(\.\d+)?\s*(ms|s|sec|secs|seconds)\b/gi, '')
+    .replace(/\b(hardware|hw|key ?code|keycode|device[_ ]?id|imei|serial|uid|mac|source[_ ]?code)\s*[:=#]?\s*[A-Za-z0-9_:.-]+/gi, '')
+    .replace(/\b(company|site|event|incident|alert|sos)[_ ]?id\s*[:=#]?\s*\S+/gi, '')
+    .replace(/\b[\w-]+\/[\w./-]+\.(jpe?g|png|webm|m4a|mp3|aac|wav|ogg)\b/gi, '')
+    .replace(/\b0x[0-9a-f]+\b/gi, '')
+    .replace(/[\[\(]\s*[,;|]?\s*[\]\)]/g, '')
+    .replace(/\s*[,;|]\s*(?=[,;|.]|$)/g, '')
+    .replace(/\s{2,}/g, ' ').replace(/\s+([.,;])/g, '$1').trim().replace(/^[,;:|.\s-]+|[,;:|\s-]+$/g, '');
+  return cleaned || friendlyName(row?.title ?? 'Incident reported');
+}
+
 export function buildCheckpointScanMatrix(scans: any[], checkpoints: any[] = [], options: { oneDay?: boolean } = {}) {
   scans = registeredCheckpointScans(scans);
   const checkpointNames = new Set<string>();
@@ -450,8 +466,8 @@ export function reportTableModel(input: MxPdfReportInput): PdfTableModel {
   const base = { orientation: 'landscape' as const, subtitle: 'Botswana local time (UTC+2)' };
   if (input.type === 'checkpoint_scan') {
     const matrix = buildDatedCheckpointMatrix(input);
-    return { ...base, title: 'Checkpoint Scan Report', totals: `Recorded Scans: ${scans.length} | Confirmed Missed: ${(input.scheduledCheckpoints ?? []).filter(c => c.status === 'missed' && c.required !== false).length} | - = No recorded scan; Missed = confirmed schedule result`, firstHeader: 'Checkpoint', headers: matrix.columns,
-      rows: matrix.rows.map(row => [row.label, ...row.cells.map(c => c.length ? c.join('\n') : '-')]), compactWide: matrix.columns.length === 24 && matrix.rows.length <= 10 };
+    return { ...base, title: 'Checkpoint Scan Report', subtitle: 'Checkpoint scans by time', totals: `Total Checkpoints: ${new Set(matrix.rows.map(row => row.label.replace(/^\d{4}-\d{2}-\d{2} \/ /, ''))).size}`, firstHeader: 'Checkpoint', headers: matrix.columns,
+      rows: matrix.rows.map(row => [row.label, ...row.cells.map(c => c.length ? c.join('\n') : ' ')]), compactWide: matrix.columns.length === 24 && matrix.rows.length <= 10 };
   }
   if (input.type === 'device_scan') {
     const matrix = buildDeviceScanMatrix(scans, input.checkpoints ?? [], { oneDay: isOneDayReportPeriod(input.periodLabel) });
@@ -472,7 +488,7 @@ export function reportTableModel(input: MxPdfReportInput): PdfTableModel {
       files.photos.forEach((photo, i) => evidence.push([incidentId(row), 'Photo ' + (i+1), photo.filename ?? filenameFromPath(photo.storage_path), formatReportDateTime(photo.captured_at ?? photo.created_at)]));
       files.audio.forEach((audio, i) => evidence.push([incidentId(row), 'Audio ' + (i+1), audio.filename ?? filenameFromPath(audio.storage_path), durationLabel(audio.duration_seconds)]));
     });
-    return { ...base, title: 'Incident Report', totals: `Total Incidents: ${incidents.length} | Open: ${incidents.filter(r => !r.resolved).length} | Resolved: ${incidents.filter(r => r.resolved).length}`, firstHeader: 'Incident ID', headers: ['Date & Time', 'Site', 'Device', 'Type', 'Priority', 'Description', 'Status', 'SOS Status', 'Photos', 'Audio'], rows: incidents.map(row => { const counts = evidenceCounts(input,row); return [incidentId(row), formatReportDateTime(row.event_occurred_at ?? row.created_at), siteName(row), deviceName(row), row.sos_event_id || /sos panic/i.test(row.title ?? '') ? 'SOS Panic' : friendlyName(row.incident_type ?? row.type ?? 'Incident'), friendlyName(row.severity ?? 'Normal'), row.description ?? row.title ?? '-', row.resolved ? 'Resolved' : 'Open', row.linked_sos ? reportSosStatus(row.linked_sos) : row.sos_event_id ? 'Not available' : '-', String(counts.photos), String(counts.audio)]; }), evidence };
+    return { ...base, title: 'Incident Report', totals: `Total Incidents: ${incidents.length} | Open: ${incidents.filter(r => !r.resolved).length} | Resolved: ${incidents.filter(r => r.resolved).length} | Critical: ${incidents.filter(r => /critical/i.test(String(r.severity ?? ''))).length}`, firstHeader: 'Incident ID', headers: ['Date & Time', 'Site', 'Device', 'Type', 'Priority', 'Description', 'Status', 'SOS Status', 'Photos', 'Audio'], rows: incidents.map(row => { const counts = evidenceCounts(input,row); return [incidentId(row), formatReportDateTime(row.event_occurred_at ?? row.created_at), siteName(row), deviceName(row), row.sos_event_id || /sos panic/i.test(row.title ?? '') ? 'SOS Panic' : friendlyName(row.incident_type ?? row.type ?? 'Incident'), friendlyName(row.severity ?? 'Normal'), cleanIncidentDescription(row), row.resolved ? 'Resolved' : 'Open', row.linked_sos ? reportSosStatus(row.linked_sos) : row.sos_event_id ? 'Not available' : '-', String(counts.photos), String(counts.audio)]; }), evidence };
   }
   if (input.type === 'scan_investigations') {
     return { ...base, title: 'Scan Investigations', subtitle: 'Forensic scan log audit', totals: `Total Scan Rows: ${scans.length} | ${scanInvestigationSummary(scans)}`, firstHeader: 'Scan #', headers: ['Date & Time', 'Device', 'Site', 'Checkpoint', 'UID', 'Result', 'Offline'], rows: scans.map((row,i) => [String(i+1), formatReportDateTime(row.scanned_at), deviceName(row), siteName(row), checkpointName(row), scanUid(row), scanResult(row), row.is_offline_sync ? 'Yes' : 'No']), evidence: scans.map((row,i) => ['Scan #' + (i+1), 'Forensic Fields', String(row.id ?? '-'), ['UID: '+scanUid(row), 'Tag: '+statusText(row.tag_status), 'Patrol: '+scanPatrolContext(row), 'GPS: '+scanGps(row), 'Datalog: '+datalogValue(row), 'Client scan: '+String(row.client_scan_id ?? '-'), 'Created: '+formatReportDateTime(row.created_at), row.manual_scan_reason ? 'Manual reason: '+row.manual_scan_reason : null].filter(Boolean).join('\n')]) };
@@ -500,7 +516,6 @@ export function buildDatedCheckpointMatrix(input: MxPdfReportInput) {
     const display = repeated ? `${checkpoint.sites?.name ?? checkpoint.site_name ?? 'Site'} / ${label}` : label;
     const cells = DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS.map(() => [] as string[]);
     scans.filter(s => s.checkpoint_id === id && dayKey(s.scanned_at) === day).forEach(s => cells[Number(reportTime(s.scanned_at).slice(0,2))].push(reportTime(s.scanned_at)));
-    scheduled.filter(c => c.checkpoint_id === id && c.scheduled_at && dayKey(c.scheduled_at) === day && c.status === 'missed').forEach(c => cells[Number(reportTime(c.scheduled_at).slice(0,2))].push('Missed'));
     rows.push({ label: days.size > 1 ? day+' / '+display : display, cells });
   }
   return { columns: DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS, rows };
@@ -579,7 +594,9 @@ function buildTablePages(input: MxPdfReportInput, logo?: PdfReportLogo | null): 
   const renderTable = (headers: string[], rows: string[][]) => {
     let page = addPage();
     const firstWidth = headers.length === 25 ? 140 : 115;
-    const widths = headers.map((_,i) => i === 0 ? firstWidth : (usableWidth-firstWidth)/Math.max(1,headers.length-1));
+    const weight = (h: string) => h === 'Description' ? 3.2 : ['Photos','Audio','Priority','Status','SOS Status'].includes(h) ? 0.6 : 1;
+    const totalWeight = headers.slice(1).reduce((sum,h) => sum + weight(h), 0) || 1;
+    const widths = headers.map((h,i) => i === 0 ? firstWidth : (usableWidth-firstWidth)*weight(h)/totalWeight);
     const compact = headers.length === 25;
     const font = compact ? 6 : 8;
     const headerLines = headers.map((h,i) => wrapPdfText(h,Math.max(4,Math.floor((widths[i]-8)/(font*0.6)))));

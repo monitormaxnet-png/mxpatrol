@@ -12,6 +12,7 @@ import { useAlerts, useDevices, useIncidents, useScanLogs, useCheckpoints, useRe
 import { useReportJobs } from '@/hooks/useReports';
 import { supabase } from '@/integrations/supabase/client';
 import { LiveSecureDeviceManagementPanel } from '@/components/command-center/LiveSecureDeviceManagementPanel';
+import GuardVoiceAutoPlayer from '@/components/command-center/GuardVoiceAutoPlayer';
 import ControlRoomVoiceMessagePanel from '@/components/command-center/ControlRoomVoiceMessagePanel';
 import PendingUnregisteredCheckpoints from '@/components/dashboard/PendingUnregisteredCheckpoints';
 import {
@@ -1122,7 +1123,7 @@ export default function CommandCenter() {
                   </div>
                 </div>
 
-                <VoiceMessagesPanel recordings={todayRecordings} selectedSite={selectedSite} siteId={selectedSiteId} devices={siteDevices} canSend={canManage || isPlatformOwner} onOpenAll={() => openActivityMetric('recordings')} />
+                <VoiceMessagesPanel recordings={todayRecordings} companyId={activityCompanyId} siteName={(id) => availableSites.find((site) => site.id === id)?.name ?? selectedSite} selectedSite={selectedSite} siteId={selectedSiteId} devices={siteDevices} canSend={canManage || isPlatformOwner} onOpenAll={() => openActivityMetric('recordings')} />
 
                 <div>
                   <p className='mx-rail-heading'>Current Patrols</p>
@@ -1181,7 +1182,7 @@ function formatVoiceDurationSeconds(seconds: number | null | undefined) {
   return `${String(Math.floor(safeSeconds / 60)).padStart(2, '0')}:${String(safeSeconds % 60).padStart(2, '0')}`;
 }
 
-function VoiceMessagesPanel({ recordings, selectedSite, siteId, devices, canSend, onOpenAll }: { recordings: RecordingActivity[]; selectedSite: string; siteId: string | null; devices: DashboardDevice[]; canSend: boolean; onOpenAll: () => void }) {
+function VoiceMessagesPanel({ recordings, companyId, siteName, selectedSite, siteId, devices, canSend, onOpenAll }: { recordings: RecordingActivity[]; companyId: string | null; siteName: (id?: string | null) => string; selectedSite: string; siteId: string | null; devices: DashboardDevice[]; canSend: boolean; onOpenAll: () => void }) {
   const [expanded, setExpanded] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
@@ -1297,6 +1298,7 @@ function VoiceMessagesPanel({ recordings, selectedSite, siteId, devices, canSend
         {!recordings.length ? <p className='rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-slate-500'>No voice recordings today.</p> : null}
       </div>
 
+      <GuardVoiceAutoPlayer companyId={companyId} siteId={siteId} siteName={siteName} />
       {expanded ? <div className='mx-voice-composer mt-3'><ControlRoomVoiceMessagePanel siteId={siteId} selectedSite={selectedSite} devices={devices} /></div> : null}
       {audioUrl ? <audio className='sr-only' src={audioUrl} aria-hidden='true' /> : null}
     </div>

@@ -8,3 +8,4 @@
 - New sign-ups get no company and no role row (role-less = guard); admin is granted by a same-company admin or platform owner, and admins cannot edit their own roles.
 - Dashboard panels backed by tables outside the realtime publication (photos, recordings, datalogs, patrol sessions) refresh by RLS-scoped query polling (`DASHBOARD_POLL_MS`), never new company-wide realtime subscriptions, until supervisor site isolation exists.
 - RG360 Volume Up opens a native TextureView preview overlay in `MainActivity`; capture/cancel is manual and closing the overlay releases the camera.
+- Guard voice auto-playback on the dashboard uses one RLS-scoped poll (5s) + a localStorage played-id list and tab lock in `GuardVoiceAutoPlayer`; no new realtime subscription, so playback never duplicates or overlaps.

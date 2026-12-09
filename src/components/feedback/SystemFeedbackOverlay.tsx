@@ -262,7 +262,7 @@ export default function SystemFeedbackOverlay() {
             audioUrl: signedUrl,
           };
           setVoiceNotice(notice);
-          if (signedUrl) void new Audio(signedUrl).play().catch(() => undefined);
+          // Playback is handled by the dashboard's GuardVoiceAutoPlayer queue (no overlap, no duplicates).
           window.setTimeout(() => setVoiceNotice((current) => current?.id === notice.id ? null : current), 9000);
           return;
         }

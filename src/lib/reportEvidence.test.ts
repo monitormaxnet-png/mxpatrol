@@ -9,12 +9,12 @@ describe('Incident evidence',()=>{
     const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8WQAAAAASUVORK5CYII='),c=>c.charCodeAt(0));
     const result=await appendReportPhotographs(buildMxPdfReportBlob(input),input,pdfLib,async()=>new Response(png));
     const pdf=await pdfLib.PDFDocument.load(await result.arrayBuffer());
-    expect(pdf.getPageCount()).toBe(3);
-    const resources=pdf.getPages()[2].node.Resources();
+    expect(pdf.getPageCount()).toBe(2);
+    const resources=pdf.getPages()[1].node.Resources();
     expect(resources?.has(pdfLib.PDFName.of('XObject'))).toBe(true);
   });
   it('retains a readable evidence page if protected evidence is unavailable',async()=>{
     const result=await appendReportPhotographs(buildMxPdfReportBlob(input),input,pdfLib,async()=>new Response('',{status:403}));
-    const pdf=await pdfLib.PDFDocument.load(await result.arrayBuffer());expect(pdf.getPageCount()).toBe(3);
+    const pdf=await pdfLib.PDFDocument.load(await result.arrayBuffer());expect(pdf.getPageCount()).toBe(2);
   });
 });

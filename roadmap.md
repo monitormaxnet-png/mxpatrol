@@ -1,6 +1,7 @@
 # WhatsApp Meta migration
-- [ ] Correct and consolidate seven report renderers and scoped report inputs; preserve independent incident closure.
-- [ ] Verify report calculations, long/multipage/empty output, permissions and private delivery; document live verification gaps without deploying.
+- [x] Correct and consolidate seven report renderers and scoped report inputs; preserve independent incident closure.
+- [x] Verify report calculations, long/multipage/empty output and mocked permissions/private delivery; document live verification gaps without deploying.
+- [ ] Verify all seven report categories end-to-end with representative real data and live WhatsApp delivery; requires approved release/test access and verified supervisor site assignments.
 - [x] Restore database connectivity and enable company-scoped recording updates with deduplicated playback and a slower visible-tab fallback.
 - [x] Implement signed Meta webhook and interactive replies while preserving Twilio until configuration.
 - [x] Generate tenant-scoped PDFs and deliver private media attachments.

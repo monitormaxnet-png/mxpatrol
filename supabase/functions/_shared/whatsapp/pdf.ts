@@ -497,7 +497,7 @@ export function buildDatedCheckpointMatrix(input: MxPdfReportInput) {
   for (const day of [...days].sort()) for (const [id, checkpoint] of checkpoints) {
     const label = checkpointOptionName(checkpoint);
     const repeated = [...checkpoints.values()].filter(c => checkpointOptionName(c) === label).length > 1;
-    const display = repeated ? `${checkpoint.site_name ?? checkpoint.site_id ?? 'Site'} / ${label}` : label;
+    const display = repeated ? `${checkpoint.sites?.name ?? checkpoint.site_name ?? 'Site'} / ${label}` : label;
     const cells = DEFAULT_CHECKPOINT_SCAN_TIME_COLUMNS.map(() => [] as string[]);
     scans.filter(s => s.checkpoint_id === id && dayKey(s.scanned_at) === day).forEach(s => cells[Number(reportTime(s.scanned_at).slice(0,2))].push(reportTime(s.scanned_at)));
     scheduled.filter(c => c.checkpoint_id === id && c.scheduled_at && dayKey(c.scheduled_at) === day && c.status === 'missed').forEach(c => cells[Number(reportTime(c.scheduled_at).slice(0,2))].push('Missed'));
@@ -625,7 +625,7 @@ function buildTablePages(input: MxPdfReportInput, logo?: PdfReportLogo | null): 
     }
     streams.push(page.stream);
   };
-  for (const chunk of tableChunks(model,model.compactWide ? 24 : 6)) renderTable(chunk.headers,chunk.rows);
+  for (const chunk of tableChunks(model,model.compactWide ? 24 : 10)) renderTable(chunk.headers,chunk.rows);
   if (model.evidence?.length) renderTable(['Incident','Evidence','File','Time / Duration'],model.evidence);
   return {width,height,streams:streams.map((stream,i) => stream+pdfTextAt(margin,20,MX_PATROL_REPORT_TAGLINE,8)+pdfTextAt(width-100,20,`Page ${i+1} of ${streams.length}`,8))};
 }

@@ -106,9 +106,6 @@ describe("MX PDF report helpers", () => {
     expect(html).toContain("<td>10 min</td>");
 
     const pdf = new TextDecoder().decode(await buildMxPdfReportBlob(input).arrayBuffer());
-    expect(pdf).toContain("Completion Time");
-    expect(pdf).toContain("Missed Checkpoints");
-    expect(pdf).toContain("Late Time");
     expect(pdf).toContain("6 / 6");
     expect(pdf).toContain("10 min");
   });

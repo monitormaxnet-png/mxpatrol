@@ -92,4 +92,11 @@ describe('Audited reporting rules', () => {
       expect(blob.type).toBe('application/pdf'); expect(blob.size).toBeGreaterThan(500);
     }
   });
+  it('preserves the last recorded value after an oversized row spans multiple pages', async () => {
+    const recorded = Array.from({length:1500},(_,i)=>`Reading${i}`).join(' ');
+    const pdf = await buildMxPdfReportBlob({...base,type:'datalog',datalogs:[{checkpoint_id:'gate',datalog_value:recorded}]}).text();
+    expect(pdf).toContain('Reading1499');
+    const pages = Number(pdf.match(/\/Count (\d+)/)?.[1]);
+    expect(pages).toBeGreaterThan(1);
+  });
 });

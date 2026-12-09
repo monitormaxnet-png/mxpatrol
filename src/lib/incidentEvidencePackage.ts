@@ -66,7 +66,7 @@ export function buildStoredZip(files: Array<{ path: string; bytes: Uint8Array }>
 }
 
 async function fetchEvidenceBytes(url?: string | null): Promise<Uint8Array | null> {
-  if (!url) return null;
+  if (!url) throw new Error("Evidence access unavailable; package was not generated.");
   const response = await fetch(url);
   if (!response.ok) throw new Error(`Evidence download failed: ${response.status}`);
   return new Uint8Array(await response.arrayBuffer());
@@ -81,12 +81,14 @@ export async function buildIncidentEvidencePackage(input: MxPdfReportInput): Pro
 
   for (const [incidentId, evidence] of Object.entries(evidenceByIncident)) {
     for (let index = 0; index < (evidence.photos ?? []).length; index += 1) {
-      const photo = evidence.photos![index];
+      const photo = evidence.photos?.[index];
+      if (!photo) continue;
       const bytes = await fetchEvidenceBytes(photo.signed_url);
       if (bytes) files.push({ path: `${root}/Photos/${incidentId}-Photo-${String(index + 1).padStart(2, "0")}-${evidenceFilename(photo.storage_path)}`, bytes });
     }
     for (let index = 0; index < (evidence.audio ?? []).length; index += 1) {
-      const audio = evidence.audio![index];
+      const audio = evidence.audio?.[index];
+      if (!audio) continue;
       const bytes = await fetchEvidenceBytes(audio.signed_url);
       if (bytes) files.push({ path: `${root}/Audio/${incidentId}-Audio-${String(index + 1).padStart(2, "0")}-${evidenceFilename(audio.storage_path)}`, bytes });
     }

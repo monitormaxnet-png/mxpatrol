@@ -203,7 +203,7 @@ const Reports = () => {
       let query = supabase
         .from("scan_logs")
         .select("id, company_id, site_id, checkpoint_id, device_id, device_identifier, device_metadata, guard_id, user_id, scanned_by, scanned_at, created_at, gps_lat, gps_lng, gps_accuracy, tag_uid, tag_status, is_offline_sync, client_scan_id, is_manual, manual_scan_reason, patrol_match_status, patrol_validation_status, patrol_session_id, patrol_route_id, patrol_schedule_id, patrol_template_id, data_log_required, data_log_status, sites(name), checkpoints(name, nfc_tag_id, site_id, sites(name)), guards(full_name, badge_number), patrol_routes(name), patrol_schedules(name), patrol_templates(name), patrol_sessions(id, status, scheduled_start, actual_start, actual_end, patrol_routes(name), patrol_templates(name)), data_log_submissions(datalog_value, submitted_at)")
-        .eq("company_id", companyId!)
+        .eq("company_id", companyId ?? "")
         .gte("scanned_at", periodStart)
         .lte("scanned_at", periodEnd)
         .order("scanned_at", { ascending: false })
@@ -219,7 +219,7 @@ const Reports = () => {
     queryKey: ["reports_datalog_checkpoints", companyId, siteId],
     enabled: !!companyId,
     queryFn: async () => {
-      let query = supabase.from("checkpoints").select("id, name, site_id").eq("company_id", companyId!).order("name");
+      let query = supabase.from("checkpoints").select("id, name, site_id").eq("company_id", companyId ?? "").order("name");
       if (siteId !== "all") query = query.eq("site_id", siteId);
       const { data, error } = await query;
       if (error) throw error;
@@ -234,7 +234,7 @@ const Reports = () => {
       let query = supabase
         .from("data_log_submissions")
         .select("id, submitted_at, datalog_value, responses_json, site_id, checkpoint_id, sites(name), checkpoints(name, data_log_label)")
-        .eq("company_id", companyId!)
+        .eq("company_id", companyId ?? "")
         .gte("submitted_at", periodStart)
         .lte("submitted_at", periodEnd)
         .not("checkpoint_id", "is", null)
@@ -252,7 +252,7 @@ const Reports = () => {
     queryKey: ["reports_incident_rows", companyId, siteId, periodStart, periodEnd],
     enabled: !!companyId,
     queryFn: async () => {
-      let query = supabase.from("incidents").select("*, sites(name)").eq("company_id", companyId!).gte("created_at", periodStart).lte("created_at", periodEnd).order("created_at", { ascending: false }).limit(250);
+      let query = supabase.from("incidents").select("*, sites(name)").eq("company_id", companyId ?? "").gte("created_at", periodStart).lte("created_at", periodEnd).order("created_at", { ascending: false }).limit(250);
       if (siteId !== "all") query = query.eq("site_id", siteId);
       const { data, error } = await query;
       if (error) throw error;
@@ -260,33 +260,11 @@ const Reports = () => {
     },
   });
 
-  const { data: incidentPhotoRows = [] } = useQuery({
-    queryKey: ["reports_incident_photo_evidence", companyId, siteId, periodStart, periodEnd],
-    enabled: !!companyId,
-    queryFn: async () => {
-      let query = supabase
-        .from("incident_report_photos" as never)
-        .select("id, site_id, device_identifier, storage_path, captured_at, created_at")
-        .eq("company_id", companyId!)
-        .gte("captured_at", periodStart)
-        .lte("captured_at", periodEnd)
-        .order("captured_at", { ascending: false })
-        .limit(300);
-      if (siteId !== "all") query = query.eq("site_id", siteId);
-      const { data, error } = await query;
-      if (error) throw error;
-      const rows = (data ?? []) as unknown as IncidentPhotoEvidenceRow[];
-      return Promise.all(rows.map(async (photo) => {
-        const { data: signed } = await supabase.storage.from("incident-reports").createSignedUrl(photo.storage_path, 60 * 20);
-        return { ...photo, signed_url: signed?.signedUrl ?? null };
-      }));
-    },
-  });
   const { data: sosRows = [] } = useQuery({
     queryKey: ["reports_sos_rows", companyId, siteId, periodStart, periodEnd],
     enabled: !!companyId,
     queryFn: async () => {
-      const { data, error } = await supabase.from("alerts").select("*").eq("company_id", companyId!).eq("type", "panic_button").gte("created_at", periodStart).lte("created_at", periodEnd).order("created_at", { ascending: false }).limit(250);
+      const { data, error } = await supabase.from("alerts").select("*").eq("company_id", companyId ?? "").eq("type", "panic_button").gte("created_at", periodStart).lte("created_at", periodEnd).order("created_at", { ascending: false }).limit(250);
       if (error) throw error;
       const rows = (data ?? []) as any[];
       if (siteId === "all") return rows;
@@ -303,7 +281,7 @@ const Reports = () => {
     queryKey: ["reports_company", companyId],
     enabled: !!companyId,
     queryFn: async () => {
-      const { data, error } = await supabase.from("companies").select("name").eq("id", companyId!).single();
+      const { data, error } = await supabase.from("companies").select("name").eq("id", companyId ?? "").single();
       if (error) throw error;
       return data;
     },
@@ -315,8 +293,8 @@ const Reports = () => {
     staleTime: 20_000,
     queryFn: async () => {
       const [incidents, sos] = await Promise.all([
-        countRows("incidents", companyId!, periodStart, periodEnd),
-        countRows("alerts", companyId!, periodStart, periodEnd, (query) => query.eq("type", "panic_button")),
+        countRows("incidents", companyId ?? "", periodStart, periodEnd),
+        countRows("alerts", companyId ?? "", periodStart, periodEnd, (query) => query.eq("type", "panic_button")),
       ]);
       return { incidents, sos };
     },
@@ -386,41 +364,6 @@ const Reports = () => {
     return Math.round((times[times.length - 1] - times[0]) / 60000);
   }, [periodScans]);
 
-  const incidentEvidence = useMemo<Record<string, MxPdfIncidentEvidence>>(() => {
-    const photosByPath = new Map(incidentPhotoRows.map((photo) => [photo.storage_path, photo]));
-    return incidentRows.reduce<Record<string, MxPdfIncidentEvidence>>((acc, incident: any) => {
-      const attached = new Map<string, IncidentPhotoEvidenceRow>();
-      incidentEvidencePaths(incident)
-        .map((path) => photosByPath.get(path))
-        .filter(Boolean)
-        .forEach((photo) => attached.set(photo!.storage_path, photo!));
-      incidentPhotoRows
-        .filter((photo) => !attached.has(photo.storage_path) && photoLikelyBelongsToIncident(photo, incident))
-        .forEach((photo) => attached.set(photo.storage_path, photo));
-      const photos = Array.from(attached.values())
-        .sort((a, b) => (photoTimeMs(a) ?? 0) - (photoTimeMs(b) ?? 0))
-        .map((photo) => incidentPhotoEvidencePayload(photo, incident.id));
-      acc[String(incident.id)] = { photos, audio: [] };
-      acc[incidentNo(incident)] = acc[String(incident.id)];
-      return acc;
-    }, {});
-  }, [incidentPhotoRows, incidentRows]);
-
-  const buildPdfInput = (overrideType?: MxPdfReportType): MxPdfReportInput => {
-    const type = overrideType ?? reportType;
-    return {
-      type,
-      companyName,
-      siteName: selectedSiteLabel,
-      periodLabel: rangeLabel(dateRange),
-      scans: type === "scan_investigations" ? scanInvestigationRows : periodScans,
-      patrols: sessionReports.length ? sessionReports : expectedSessions,
-      alerts: sosRows,
-      incidents: incidentRows,
-      datalogs: datalogRows,
-      incidentEvidence,
-    };
-  };
   const reportsByType = useMemo(() => {
     const counts = new Map<string, number>();
     filteredReports.forEach((report) => counts.set(report.report_type, (counts.get(report.report_type) ?? 0) + 1));

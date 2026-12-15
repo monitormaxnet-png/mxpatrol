@@ -10,3 +10,5 @@
 - Dashboard panels outside the realtime publication use RLS-scoped polling (`DASHBOARD_POLL_MS`); recording INSERT notifications are company-filtered wake-ups with selected-site checks and RLS refetches, never a substitute for server-side site authorization.
 - RG360 Volume Up opens a native TextureView preview overlay in `MainActivity`; capture/cancel is manual and closing the overlay releases the camera.
 - Guard voice auto-playback uses company-filtered recording INSERT wake-ups plus a visible-tab 60s RLS fallback, retaining the localStorage handled-id list and tab lock so notifications and polling share one sequential playback queue.
+- Live map queries (`useDeviceMapData`) treat the company-scoped realtime channel on devices/scan_logs as primary and poll via `mapPollInterval` (slow when subscribed, 15s when not); live trail/scan queries are disabled during replay, so map load stays low without losing live GPS.
+- `cron.job_run_details` is trimmed to 7 days by the daily `mxpatrol-purge-cron-logs` job; the demo-only `ai-patrol-analysis-hourly` job stays inactive, so background jobs do not grow the database or spend AI credits.

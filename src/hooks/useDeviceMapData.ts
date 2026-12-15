@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/contexts/AuthContext";
@@ -275,7 +275,6 @@ async function fetchDeviceTrails(companyId: string, filters: DeviceMapFilters): 
     query = query.or(`device_identifier.eq.${filters.deviceIdentifier},device_id.eq.${filters.deviceIdentifier}`);
   }
   if (filters.siteId && filters.siteId !== "all") query = query.eq("site_id", filters.siteId);
-  if (filters.siteId && filters.siteId !== "all") query = query.eq("site_id", filters.siteId);
 
   const { data, error } = await query;
   if (error) throw error;
@@ -413,14 +412,38 @@ async function fetchReplayDeviceIdentities(companyId: string) {
   ).sort((a, b) => a.localeCompare(b));
 }
 
+// Live updates arrive through the company-scoped realtime channel on devices and
+// scan_logs; polling is only a safety net, so it runs slowly while that channel is
+// connected and at the original 15s cadence whenever it is not.
+export const MAP_POLL_CONNECTED_MS = 60_000;
+export const MAP_POLL_DISCONNECTED_MS = 15_000;
+export const mapPollInterval = (realtimeConnected: boolean) => (realtimeConnected ? MAP_POLL_CONNECTED_MS : MAP_POLL_DISCONNECTED_MS);
+
+let connectedMapChannels = 0;
+const mapRealtimeListeners = new Set<() => void>();
+const setMapChannelConnected = (delta: 1 | -1) => {
+  connectedMapChannels = Math.max(0, connectedMapChannels + delta);
+  mapRealtimeListeners.forEach((listener) => listener());
+};
+const subscribeMapRealtime = (listener: () => void) => {
+  mapRealtimeListeners.add(listener);
+  return () => { mapRealtimeListeners.delete(listener); };
+};
+function useMapRealtimeConnected() {
+  return useSyncExternalStore(subscribeMapRealtime, () => connectedMapChannels > 0);
+}
+
 export function useDevicePositions() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { data: companyId } = useCompanyId();
 
+  const realtimeConnected = useMapRealtimeConnected();
+
   useEffect(() => {
     if (!user || !companyId) return;
 
+    let counted = false;
     const channel = supabase
       .channel(`device-map-realtime-${companyId}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "devices", filter: `company_id=eq.${companyId}` }, (payload) => {
@@ -436,9 +459,22 @@ export function useDevicePositions() {
         queryClient.invalidateQueries({ queryKey: ["replay_route", companyId] });
         queryClient.invalidateQueries({ queryKey: ["replay_device_identities", companyId] });
       })
-      .subscribe();
+      .subscribe((status) => {
+        const nowConnected = status === "SUBSCRIBED";
+        if (nowConnected === counted) return;
+        counted = nowConnected;
+        setMapChannelConnected(nowConnected ? 1 : -1);
+        // Catch up on anything missed while the channel was down.
+        if (nowConnected) {
+          queryClient.invalidateQueries({ queryKey: ["device_positions", companyId] });
+          queryClient.invalidateQueries({ queryKey: ["device_trails", companyId] });
+          queryClient.invalidateQueries({ queryKey: ["scan_map_events", companyId] });
+        }
+      });
 
     return () => {
+      if (counted) setMapChannelConnected(-1);
+      counted = false;
       supabase.removeChannel(channel);
     };
   }, [user, companyId, queryClient]);
@@ -447,31 +483,35 @@ export function useDevicePositions() {
     queryKey: ["device_positions", companyId],
     queryFn: () => fetchDevicePositions(companyId!, "all"),
     enabled: !!user && !!companyId,
-    refetchInterval: 15_000,
+    refetchInterval: mapPollInterval(realtimeConnected),
   });
 }
 
-export function useDeviceTrails(filters: DeviceMapFilters) {
+// `live` is false while the map shows a historical replay, so the live layers
+// stop querying until the operator returns to the live view.
+export function useDeviceTrails(filters: DeviceMapFilters, live = true) {
   const { user } = useAuth();
   const { data: companyId } = useCompanyId();
+  const realtimeConnected = useMapRealtimeConnected();
 
   return useQuery({
     queryKey: ["device_trails", companyId, filters],
     queryFn: () => fetchDeviceTrails(companyId!, filters),
-    enabled: !!user && !!companyId,
-    refetchInterval: 15_000,
+    enabled: !!user && !!companyId && live,
+    refetchInterval: mapPollInterval(realtimeConnected),
   });
 }
 
-export function useScanMapEvents(filters: DeviceMapFilters) {
+export function useScanMapEvents(filters: DeviceMapFilters, live = true) {
   const { user } = useAuth();
   const { data: companyId } = useCompanyId();
+  const realtimeConnected = useMapRealtimeConnected();
 
   return useQuery({
     queryKey: ["scan_map_events", companyId, filters],
     queryFn: () => fetchScanEvents(companyId!, filters),
-    enabled: !!user && !!companyId,
-    refetchInterval: 15_000,
+    enabled: !!user && !!companyId && live,
+    refetchInterval: mapPollInterval(realtimeConnected),
   });
 }
 

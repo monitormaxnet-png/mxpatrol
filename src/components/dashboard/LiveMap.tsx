@@ -172,8 +172,8 @@ const LiveMap = ({
   const { data: checkpoints = [], isLoading: checkpointsLoading, error: checkpointsError } = useCheckpoints();
   const { data: alerts = [] } = useAlerts();
   const { data: devicePositions = [], isLoading: positionsLoading, error: positionsError } = useDevicePositions();
-  const { data: deviceTrails = [], isLoading: trailsLoading, error: trailsError } = useDeviceTrails(filters);
-  const { data: scanEvents = [], isLoading: scansLoading, error: scansError } = useScanMapEvents(filters);
+  const { data: deviceTrails = [], isLoading: trailsLoading, error: trailsError } = useDeviceTrails(filters, !replayMode);
+  const { data: scanEvents = [], isLoading: scansLoading, error: scansError } = useScanMapEvents(filters, !replayMode);
   const realtime = useRealtimeConnectionStatus("live-device-map");
   const { data: replayDeviceIdentities = [] } = useReplayDeviceIdentities();
   const { data: replayPoints = [], isLoading: replayLoading, error: replayError, refetch: refetchReplayRoute } = useReplayRoute(replayFilters, replayMode);

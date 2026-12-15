@@ -98,8 +98,11 @@ const db = supabase as unknown as SupabaseQueryClient;
 
 const reportTypeLabels: Record<string, string> = Object.fromEntries(MX_MANAGEMENT_PDF_REPORT_TYPES.map((report) => [report.type, report.label]));
 
-const dateRangeBounds = (range: DateRange) => {
-  return reportWindow(range);
+export const dateRangeBounds = (range: DateRange, now = new Date()) => {
+  const bounds = reportWindow(range, now);
+  if (range === "yesterday") return bounds;
+  const currentDay = new Date(now.getTime() + 7200000).toISOString().slice(0, 10);
+  return { ...bounds, to: new Date(`${currentDay}T23:59:59.999+02:00`).toISOString() };
 };
 
 const isWithinRange = (value: string | null | undefined, from: string, to: string) => Boolean(value && value >= from && value <= to);
@@ -309,6 +312,17 @@ const Reports = () => {
       .on("postgres_changes", { event: "*", schema: "public", table: "scan_logs", filter: `company_id=eq.${companyId}` }, () => {
         void queryClient.invalidateQueries({ queryKey: ["live_patrol_scans", companyId] });
         void queryClient.invalidateQueries({ queryKey: ["reports_scan_investigations", companyId] });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "incidents", filter: `company_id=eq.${companyId}` }, () => {
+        void queryClient.invalidateQueries({ queryKey: ["reports_incident_rows", companyId] });
+        void queryClient.invalidateQueries({ queryKey: ["reports_metrics", companyId] });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "alerts", filter: `company_id=eq.${companyId}` }, () => {
+        void queryClient.invalidateQueries({ queryKey: ["reports_sos_rows", companyId] });
+        void queryClient.invalidateQueries({ queryKey: ["reports_metrics", companyId] });
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "data_log_submissions", filter: `company_id=eq.${companyId}` }, () => {
+        void queryClient.invalidateQueries({ queryKey: ["reports_datalog_submissions", companyId] });
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "report_jobs", filter: `company_id=eq.${companyId}` }, () => {
         void queryClient.invalidateQueries({ queryKey: ["report_jobs", companyId] });

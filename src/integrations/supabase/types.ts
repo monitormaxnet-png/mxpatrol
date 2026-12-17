@@ -4535,6 +4535,7 @@ export type Database = {
         }
         Returns: string
       }
+      demo_company_id: { Args: Record<PropertyKey, never>; Returns: string }
       finalize_patrol_session: {
         Args: { p_session_id: string }
         Returns: {
@@ -4641,6 +4642,7 @@ export type Database = {
         Args: { p_session_id: string }
         Returns: undefined
       }
+      relocate_demo_checkpoints: { Args: { p_updates: Json }; Returns: Json }
       submit_data_log_submission: {
         Args: {
           p_responses_json: Json

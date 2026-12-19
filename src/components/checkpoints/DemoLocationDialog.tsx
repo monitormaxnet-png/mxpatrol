@@ -6,17 +6,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
-import { ensureLocationPermission, getDeviceLocation } from "@/lib/deviceGeolocation";
+import { GpsCaptureStatus } from "@/components/checkpoints/GpsCaptureStatus";
+import { useGpsCapture } from "@/hooks/useGpsCapture";
 import { buildDemoRelocationPayload } from "@/lib/demoCheckpoints";
 
 type DemoCheckpoint = { id: string; name: string; location_lat: number | null; location_lng: number | null };
 type Coords = Record<string, { lat: string; lng: string }>;
-
-const readGps = async () => {
-  await ensureLocationPermission().catch(() => undefined);
-  const loc = await getDeviceLocation({ maxAgeMs: 5000 });
-  return { lat: loc.lat.toFixed(7), lng: loc.lng.toFixed(7) };
-};
 
 export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Location", selectAllOnOpen = false }: {
   checkpoints: DemoCheckpoint[]; triggerLabel?: string; selectAllOnOpen?: boolean;
@@ -26,6 +21,8 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [coords, setCoords] = useState<Coords>({});
   const [gpsBusy, setGpsBusy] = useState<string | null>(null);
+  const [lastCapture, setLastCapture] = useState<{ ids: string[]; busyKey: string } | null>(null);
+  const gps = useGpsCapture();
   const [saving, setSaving] = useState(false);
 
   // A dialog can open before the catalog arrives. Seed late rows without
@@ -44,6 +41,8 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
 
   const onOpenChange = (next: boolean) => {
     if (next) {
+      gps.reset();
+      setLastCapture(null);
       setSelected(new Set(selectAllOnOpen ? checkpoints.map((cp) => cp.id) : []));
       setCoords(Object.fromEntries(checkpoints.map((cp) => [cp.id, { lat: cp.location_lat?.toString() ?? "", lng: cp.location_lng?.toString() ?? "" }])));
     }
@@ -56,20 +55,19 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
   const capture = async (ids: string[], busyKey: string) => {
     if (!ids.length) { toast.error("Select at least one demonstration checkpoint"); return; }
     setGpsBusy(busyKey);
-    try {
-      const gps = await readGps();
-      setCoords((cur) => ({ ...cur, ...Object.fromEntries(ids.map((id) => [id, gps])) }));
-      setSelected((cur) => new Set([...cur, ...ids]));
-      toast.success("GPS position captured. Review and confirm to save.");
-    } catch {
-      toast.error("GPS position could not be captured. Check location permission and try again.");
-    } finally {
-      setGpsBusy(null);
-    }
+    setLastCapture({ ids, busyKey });
+    const location = await gps.capture();
+    setGpsBusy(null);
+    if (!location) return;
+    const fix = { lat: location.lat.toFixed(7), lng: location.lng.toFixed(7) };
+    setCoords((cur) => ({ ...cur, ...Object.fromEntries(ids.map((id) => [id, fix])) }));
+    setSelected((cur) => new Set([...cur, ...ids]));
   };
+  const retryCapture = lastCapture ? () => void capture(lastCapture.ids, lastCapture.busyKey) : undefined;
+  const draft = buildDemoRelocationPayload([...selected].map((id) => ({ checkpoint_id: id, lat: coords[id]?.lat ?? "", lng: coords[id]?.lng ?? "" })));
 
   const confirm = async () => {
-    const payload = buildDemoRelocationPayload([...selected].map((id) => ({ checkpoint_id: id, lat: coords[id]?.lat ?? "", lng: coords[id]?.lng ?? "" })));
+    const payload = draft;
     if (payload.ok === false) { toast.error(payload.error); return; }
     setSaving(true);
     const { error } = await supabase.rpc("relocate_demo_checkpoints", { p_updates: payload.updates });
@@ -105,6 +103,7 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
                 {gpsBusy === "bulk" ? <Loader2 className="h-4 w-4 animate-spin" /> : <MapPin className="h-4 w-4" />} Set selected to my current GPS
               </Button>
             </div>
+            <GpsCaptureStatus state={gps.state} onRetry={retryCapture} />
             {checkpoints.map((cp) => (
               <div key={cp.id} className={`rounded-xl border p-3 ${selected.has(cp.id) ? "border-emerald-400/40 bg-emerald-400/5" : "border-white/10 bg-slate-950/70"}`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -123,9 +122,10 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
                 </div>
               </div>
             ))}
+            {selected.size > 0 && draft.ok === false && <p className="text-xs text-amber-200">Every selected checkpoint needs a valid latitude and longitude before you can confirm.</p>}
             <div className="flex gap-2 border-t border-white/10 pt-3">
               <Button variant="outline" className="flex-1" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
-              <Button className="flex-1 bg-emerald-500 text-black hover:bg-emerald-400" disabled={saving || gpsBusy !== null || selected.size === 0} onClick={() => void confirm()}>
+              <Button className="flex-1 bg-emerald-500 text-black hover:bg-emerald-400" disabled={saving || gpsBusy !== null || draft.ok === false} onClick={() => void confirm()}>
                 {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Confirm new locations ({selected.size})
               </Button>
             </div>

@@ -120,3 +120,83 @@ export async function getDeviceLocation({ maxAgeMs = 30000 } = {}): Promise<Devi
 
   return inFlightLocation;
 }
+
+export type LocationStage = "permission" | "acquiring" | "fallback";
+export type LocationFailure = "unsupported" | "insecure" | "denied" | "unavailable" | "timeout";
+
+const LOCATION_FAILURE_MESSAGES: Record<LocationFailure, string> = {
+  unsupported: "This browser cannot provide a location. Enter the coordinates manually.",
+  insecure: "Location only works on a secure (https) page. Open the app from its secure address and try again.",
+  denied: "Location permission is blocked. Allow location for this app in the browser or phone settings, then retry.",
+  unavailable: "No location fix is available here. Move outdoors or switch on GPS, then retry.",
+  timeout: "The location fix timed out. Move to a spot with a clearer sky view and retry.",
+};
+
+export class LocationCaptureError extends Error {
+  reason: LocationFailure;
+  constructor(reason: LocationFailure) {
+    super(LOCATION_FAILURE_MESSAGES[reason]);
+    this.name = "LocationCaptureError";
+    this.reason = reason;
+  }
+}
+
+export const describeLocationError = (error: unknown) =>
+  error instanceof LocationCaptureError ? error.message : LOCATION_FAILURE_MESSAGES.unavailable;
+
+/** Readings worse than this are flagged so the operator can retry before saving. */
+export const LOW_ACCURACY_METRES = 50;
+
+const WEB_HIGH_ACCURACY_TIMEOUT_MS = 10_000;
+const WEB_FALLBACK_TIMEOUT_MS = 20_000;
+
+const readWebPosition = (options: PositionOptions) =>
+  new Promise<GeolocationPosition>((resolve, reject) => navigator.geolocation.getCurrentPosition(resolve, reject, options));
+
+const webFailure = (error: unknown): LocationFailure => {
+  const code = error && typeof error === "object" && "code" in error ? (error as { code?: number }).code : undefined;
+  return code === 1 ? "denied" : code === 3 ? "timeout" : "unavailable";
+};
+
+async function getWebLocation(maxAgeMs: number, onStage?: (stage: LocationStage) => void): Promise<DeviceLocation> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) throw new LocationCaptureError("unsupported");
+  if (typeof window !== "undefined" && window.isSecureContext === false) throw new LocationCaptureError("insecure");
+  onStage?.("permission");
+  const permission = await navigator.permissions?.query({ name: "geolocation" }).catch(() => null);
+  if (permission?.state === "denied") throw new LocationCaptureError("denied");
+  onStage?.("acquiring");
+  let position: GeolocationPosition;
+  try {
+    position = await readWebPosition({ enableHighAccuracy: true, timeout: WEB_HIGH_ACCURACY_TIMEOUT_MS, maximumAge: maxAgeMs });
+  } catch (highAccuracyError) {
+    if (webFailure(highAccuracyError) === "denied") throw new LocationCaptureError("denied");
+    onStage?.("fallback");
+    try {
+      position = await readWebPosition({ enableHighAccuracy: false, timeout: WEB_FALLBACK_TIMEOUT_MS, maximumAge: maxAgeMs });
+    } catch (fallbackError) {
+      throw new LocationCaptureError(webFailure(fallbackError));
+    }
+  }
+  return { lat: position.coords.latitude, lng: position.coords.longitude, accuracy: position.coords.accuracy ?? null, source: "web" };
+}
+
+/**
+ * Operator-initiated location capture for the dashboard and assistant: the installed app uses
+ * its native GPS, every browser uses the browser's own location service. Background device
+ * listeners keep calling getDeviceLocation so a dashboard never prompts for location unasked.
+ */
+export async function getCurrentLocation({ maxAgeMs = 5000, onStage }: { maxAgeMs?: number; onStage?: (stage: LocationStage) => void } = {}): Promise<DeviceLocation> {
+  if (!Capacitor.isNativePlatform()) return getWebLocation(maxAgeMs, onStage);
+  onStage?.("permission");
+  try {
+    await ensureLocationPermission();
+  } catch {
+    throw new LocationCaptureError("denied");
+  }
+  onStage?.("acquiring");
+  try {
+    return await getDeviceLocation({ maxAgeMs });
+  } catch (error) {
+    throw new LocationCaptureError(isLocationTimeoutError(error) ? "timeout" : "unavailable");
+  }
+}

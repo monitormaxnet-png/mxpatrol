@@ -22,3 +22,10 @@
 - [x] Run 48 targeted regressions and verify bulk/individual controls and history as Terrence without moving real checkpoints.
 - [x] Correct reviewed history access for cross-company owners and refresh retained menu numbers against current company permissions.
 - [ ] Publish assistant changes only after explicit approval.
+
+# Phase 1: browser location capture and assistant checkpoint editing
+- [x] Capture operator location in any browser with step, accuracy and retry feedback; block confirmation on blank or invalid coordinates.
+- [x] Add Edit Checkpoint (name, site, location, NFC tag replacement, datalog, activate/deactivate) to the management assistant with audit entries.
+- [x] Run targeted tests and a signed-in walkthrough as Terrence without saving.
+- [ ] Confirm a real save and a real GPS fix on the demonstration phone; needs the user at the device.
+- [ ] Phase 2 (RG360 voice playback, scan site/location flags) and publishing wait for user approval.

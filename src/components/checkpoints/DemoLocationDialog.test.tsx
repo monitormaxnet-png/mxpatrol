@@ -2,11 +2,11 @@ import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { supabase } from "@/integrations/supabase/client";
-import { ensureLocationPermission, getDeviceLocation } from "@/lib/deviceGeolocation";
+import { LocationCaptureError, getCurrentLocation } from "@/lib/deviceGeolocation";
 import { DemoLocationDialog } from "./DemoLocationDialog";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn() } }));
-vi.mock("@/lib/deviceGeolocation", () => ({ ensureLocationPermission: vi.fn(), getDeviceLocation: vi.fn() }));
+vi.mock("@/lib/deviceGeolocation", async (original) => ({ ...(await original<typeof import("@/lib/deviceGeolocation")>()), getCurrentLocation: vi.fn() }));
 
 describe("demo location catalog loading", () => {
   it("initializes late checkpoint coordinates without overwriting owner edits on refetch", async () => {
@@ -27,7 +27,7 @@ describe("demo location catalog loading", () => {
 });
 
 describe("assistant demo relocation", () => {
-  beforeEach(() => { vi.clearAllMocks(); vi.mocked(ensureLocationPermission).mockResolvedValue(undefined); });
+  beforeEach(() => { vi.clearAllMocks(); });
   const checkpoints = [
     { id: "one", name: "Gate", location_lat: -24.65, location_lng: 25.98 },
     { id: "two", name: "Kitchen", location_lat: -24.66, location_lng: 25.99 },
@@ -36,7 +36,7 @@ describe("assistant demo relocation", () => {
     <DemoLocationDialog checkpoints={checkpoints} triggerLabel="Relocate all demo checkpoints" selectAllOnOpen={bulk} />
   </QueryClientProvider>);
   it("selects all checkpoints and captures one GPS position before confirming a single bulk request", async () => {
-    vi.mocked(getDeviceLocation).mockResolvedValue({ lat: -24.7, lng: 26, accuracy: 8, source: "web" });
+    vi.mocked(getCurrentLocation).mockResolvedValue({ lat: -24.7, lng: 26, accuracy: 8, source: "web" });
     vi.mocked(supabase.rpc).mockResolvedValue({ error: null } as any);
     renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Relocate all demo checkpoints" }));
@@ -44,7 +44,8 @@ describe("assistant demo relocation", () => {
     expect(screen.getByLabelText("Select Kitchen")).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Set selected to my current GPS" }));
     await waitFor(() => expect(screen.getByLabelText("Kitchen latitude")).toHaveValue(-24.7));
-    expect(getDeviceLocation).toHaveBeenCalledTimes(1);
+    expect(getCurrentLocation).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("accurate to ±8 m");
     expect(supabase.rpc).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm new locations (2)" }));
     await waitFor(() => expect(supabase.rpc).toHaveBeenCalledWith("relocate_demo_checkpoints", { p_updates: [
@@ -60,12 +61,23 @@ describe("assistant demo relocation", () => {
     await waitFor(() => expect(supabase.rpc).toHaveBeenCalledWith("relocate_demo_checkpoints", { p_updates: [{ checkpoint_id: "one", lat: -24.65, lng: 25.98 }] }));
   });
   it("does not write when GPS is unavailable or the owner cancels", async () => {
-    vi.mocked(getDeviceLocation).mockRejectedValue(new Error("No GPS"));
+    vi.mocked(getCurrentLocation).mockRejectedValue(new LocationCaptureError("denied"));
     renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Relocate all demo checkpoints" }));
     fireEvent.click(screen.getByRole("button", { name: "Set selected to my current GPS" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Location permission is blocked"));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(getCurrentLocation).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByRole("button", { name: "Set selected to my current GPS" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(supabase.rpc).not.toHaveBeenCalled();
+  });
+  it("blocks confirmation while a selected checkpoint has blank or invalid coordinates", () => {
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Relocate all demo checkpoints" }));
+    fireEvent.change(screen.getByLabelText("Gate latitude"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Confirm new locations (2)" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Gate latitude"), { target: { value: "-24.71" } });
+    expect(screen.getByRole("button", { name: "Confirm new locations (2)" })).toBeEnabled();
   });
 });

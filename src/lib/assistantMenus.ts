@@ -123,6 +123,7 @@ export const ASSISTANT_MENUS: Record<string, MenuNode> = {
       { label: 'Missed Checkpoints', action: 'missed_checkpoints' },
       { label: 'Pending Unregistered Checkpoints', action: 'pending_nfc' },
       { label: 'Register Checkpoint', action: 'register_checkpoint' },
+      { label: 'Edit Checkpoint', action: 'edit_checkpoint' },
       { label: 'Back', action: 'back' },
     ],
   },
@@ -238,6 +239,7 @@ const MANAGEMENT_ONLY_ACTIONS = new Set([
   'secure_devices',
   'register_device',
   'register_checkpoint',
+  'edit_checkpoint',
   'register_incident',
   'create_patrol',
   'create_route',
@@ -275,6 +277,7 @@ const NL_INTENTS: Array<[RegExp, string]> = [
   [/patrol\s+status/, 'menu:patrol_status'],
   [/register\s+company/, 'register_company'],
   [/(missed\s+checkpoint|checkpoint.*miss)/, 'missed_checkpoints'],
+  [/^(edit|rename|update|deactivate|activate|reactivate)\s+(a\s+)?checkpoints?$/, 'edit_checkpoint'],
   [/^(missed|missed sessions?|show missed sessions?)$/, 'missed_sessions'],
   [/^(late sessions?|show late sessions?)$/, 'late_sessions'],
   [/missed\s+patrol/, 'missed_patrols'],
@@ -341,6 +344,9 @@ export function assistantMenuItems(key: string, isPlatformOwner = false, canMana
 function applyAction(state: RouterState, action: string, canManage: boolean, isPlatformOwner = false, canManageDemo = false): Resolution {
   if ((action.startsWith('demo_') || action === 'menu:management_demo_checkpoints') &&
       (!canManage || !isPlatformOwner || !canManageDemo || state.mode !== 'management')) {
+    return { kind: 'denied', state, action };
+  }
+  if (action === 'edit_checkpoint' && (!canManage || state.mode !== 'management')) {
     return { kind: 'denied', state, action };
   }
   if (action === 'back') {

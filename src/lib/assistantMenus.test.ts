@@ -337,3 +337,17 @@ it("refreshes retained checkpoint menu numbering when demo eligibility changes",
     else expect(result).toMatchObject({ kind: "action", action: item.action });
   });
 });
+
+describe("checkpoint editing in the management assistant", () => {
+  const state = (mode: "user" | "management") => ({ mode, activeMenu: "management_checkpoints", activeSiteId: null });
+  it("offers Edit Checkpoint to managers after the existing options, without renumbering them", () => {
+    const labels = assistantMenuItems("management_checkpoints", false, false).map((item) => item.label);
+    expect(labels).toEqual(["View Checkpoints", "Missed Checkpoints", "Pending Unregistered Checkpoints", "Register Checkpoint", "Edit Checkpoint", "Back"]);
+    expect(resolveAssistantInput(state("management"), "5", { canManage: true })).toMatchObject({ kind: "action", action: "edit_checkpoint" });
+    expect(resolveAssistantInput(state("management"), "deactivate checkpoint", { canManage: true })).toMatchObject({ kind: "action", action: "edit_checkpoint" });
+  });
+  it("denies checkpoint editing to guards and outside management mode", () => {
+    expect(resolveAssistantInput(state("management"), "edit checkpoint", { canManage: false })).toMatchObject({ kind: "denied" });
+    expect(resolveAssistantInput(state("user"), "edit checkpoint", { canManage: true })).toMatchObject({ kind: "denied" });
+  });
+});

@@ -22,7 +22,7 @@ import { usePlatformAdmin } from "@/hooks/usePlatformAdmin";
 import { DemoLocationDialog } from "@/components/checkpoints/DemoLocationDialog";
 import { DEMO_COMPANY_ID } from "@/lib/demoCheckpoints";
 import { useNfcReader } from "@/hooks/useNfcReader";
-import { ensureLocationPermission, getCachedDeviceLocation, getDeviceLocation } from "@/lib/deviceGeolocation";
+import { ensureLocationPermission, getCachedDeviceLocation, getCurrentLocation } from "@/lib/deviceGeolocation";
 import { normalizeNfcUid } from "@/lib/nfcUid";
 import { reviewPendingNfcTag } from "@/lib/nfcWorkflow";
 import { supabase } from "@/integrations/supabase/client";
@@ -41,7 +41,7 @@ const emptyForm: CheckpointForm = { name: "", nfc_tag_id: "", location_lat: "", 
 const defaultFilters = (): Filters => { const t = new Date(); const f = new Date(t); f.setDate(t.getDate() - 7); return { siteId: "all", zone: "all", type: "all", status: "all", technology: "all", routeId: "all", registration: "all", search: "", dateFrom: f.toISOString().slice(0, 10), dateTo: t.toISOString().slice(0, 10) }; };
 const withTimeout = <T,>(promise: Promise<T>, timeoutMs: number) => Promise.race([promise, new Promise<T>((_, reject) => window.setTimeout(() => reject(new Error("GPS capture timed out")), timeoutMs))]);
 const errMsg = (e: unknown, fallback: string) => e instanceof Error ? e.message : e && typeof e === "object" ? String((e as { message?: unknown; details?: unknown; hint?: unknown; error?: unknown }).message || (e as { details?: unknown }).details || (e as { hint?: unknown }).hint || (e as { error?: unknown }).error || fallback) : fallback;
-const captureGps = async () => { await ensureLocationPermission().catch(() => undefined); const cached = getCachedDeviceLocation(30000); const loc = cached ?? await withTimeout(getDeviceLocation({ maxAgeMs: 30000 }), 30000); return { lat: loc.lat.toFixed(7), lng: loc.lng.toFixed(7) }; };
+const captureGps = async () => { const cached = getCachedDeviceLocation(30000); const loc = cached ?? await withTimeout(getCurrentLocation({ maxAgeMs: 30000 }), 35000); return { lat: loc.lat.toFixed(7), lng: loc.lng.toFixed(7) }; };
 const fmtDate = (v?: string | null) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? format(d, "dd MMM yyyy") : "-"; };
 const fmtTime = (v?: string | null) => { const d = v ? new Date(v) : null; return d && !Number.isNaN(d.getTime()) ? format(d, "HH:mm:ss") : "-"; };
 const code = (cp: CheckpointRow) => `CP-${cp.id.slice(0, 4).toUpperCase()}`;

@@ -15,6 +15,7 @@ import { LiveSecureDeviceManagementPanel } from '@/components/command-center/Liv
 import GuardVoiceAutoPlayer from '@/components/command-center/GuardVoiceAutoPlayer';
 import ControlRoomVoiceMessagePanel from '@/components/command-center/ControlRoomVoiceMessagePanel';
 import { DemoLocationDialog } from '@/components/checkpoints/DemoLocationDialog';
+import { AssistantCheckpointEditor } from '@/components/checkpoints/AssistantCheckpointEditor';
 import { DEMO_COMPANY_ID } from '@/lib/demoCheckpoints';
 import { Button } from '@/components/ui/button';
 import PendingUnregisteredCheckpoints from '@/components/dashboard/PendingUnregisteredCheckpoints';
@@ -214,7 +215,7 @@ export default function CommandCenter() {
   const canManageDemo = canManage && isPlatformOwner && activityCompanyId === DEMO_COMPANY_ID && mode === 'management';
   // Conversation bodies retain mounted controls. Discard demo controls when scope changes.
   useEffect(() => {
-    setMessages((rows) => rows.filter((row) => row.title !== 'DEMO CHECKPOINT MANAGEMENT' && !row.title?.startsWith('CHECKPOINTS - ')));
+    setMessages((rows) => rows.filter((row) => row.title !== 'DEMO CHECKPOINT MANAGEMENT' && !row.title?.startsWith('CHECKPOINTS - ') && !row.title?.startsWith('EDIT CHECKPOINT - ')));
     setState((current) => current.activeMenu === 'management_demo_checkpoints'
       ? { ...current, activeMenu: 'management_checkpoints', history: [] } : current);
   }, [activityCompanyId, selectedSiteId, canManageDemo]);
@@ -797,6 +798,10 @@ export default function CommandCenter() {
       return addAssistant('DEMO CHECKPOINT MANAGEMENT', <DemoCheckpointManagement siteId={selectedSiteId} siteName={selectedSite} initialHistory={action === 'demo_location_history'} />);
     }
     if (action === 'checkpoints') return addAssistant('CHECKPOINTS - ' + selectedSite, <div className='space-y-3'>{canManageDemo && <DemoCheckpointManagement siteId={selectedSiteId} siteName={selectedSite} />}<CheckpointList rows={siteCheckpoints} /></div>);
+    if (action === 'edit_checkpoint') {
+      if (!canManage) return addAssistant('MANAGEMENT ACCESS REQUIRED', <p>Your account ({role}) does not have permission for management actions.</p>);
+      return addAssistant('EDIT CHECKPOINT - ' + selectedSite, <AssistantCheckpointEditor companyId={activityCompanyId} siteId={selectedSiteId} siteName={selectedSite} sites={availableSites.map((site) => ({ id: site.id, name: site.name }))} />);
+    }
     if (action === 'pending_nfc') return addAssistant('PENDING UNREGISTERED CHECKPOINTS - ' + selectedSite, <PendingUnregisteredCheckpoints siteId={selectedSiteId ?? 'all'} />);
     if (action === 'patrol_status') return showMenu(state.mode === 'management' ? 'management_patrol_status' : 'user_patrol_status');
     if (action === 'completed_patrols') return addAssistant('COMPLETED PATROLS - ' + selectedSite, <PatrolSessionSummary rows={periodRows('today').sessions} group='completed' site={selectedSite} />);

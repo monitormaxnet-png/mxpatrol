@@ -154,7 +154,11 @@ describe("remaining partial item regressions", () => {
     expect(source).toContain("activityUnseen('recordings')");
     expect(source).toContain("Site Activity - Today");
     expect(source).toContain("New activity - click to view");
-    expect(source).toContain("const activityUnseen = (activityType: ActivityType) => isNewerThanAck(");
+    expect(source).toContain("const activityUnseen = (activityType: ActivityType) =>");
+    expect(source).toContain("isNewerThanAck(activityLatest[activityType], ackMap.get(activityType))");
+    // Photos and recordings stay flagged until each one is reviewed or attached.
+    expect(source).toContain("pendingEvidenceCount(todayIncidentPhotos, todayDecisions)");
+    expect(source).toContain("pendingEvidenceCount(todayRecordings, todayDecisions)");
     expect(source).toContain("acknowledgeActivity(activityType)");
   });
 

@@ -53,13 +53,16 @@ export async function loadReportInput(client: any, options: {
   } else if (type === 'incident') {
     input.incidents = (await paged('incidents', '*, sites(name), guards(full_name)', 'created_at')).map(enrich);
     const media = await paged('incident_report_photos', '*');
+    // Evidence a controller explicitly attached in the Control Room; media above is already limited to authorized sites.
+    const links = await paged('evidence_reviews', 'company_id, media_id, incident_id', undefined, 'id', q => q.eq('decision', 'attached'), false);
     const alerts = await paged('alerts', 'id, company_id, site_id, device_identifier, sos_event_id, is_read, acknowledged_at, resolved_at', undefined, 'id', q => q.eq('type', 'panic_button'));
     input.incidentEvidence = {};
     for (const incident of input.incidents) {
       const alert = alerts.find((a: any) => incident.sos_event_id && a.sos_event_id === incident.sos_event_id && a.device_identifier === incident.device_identifier && a.site_id === incident.site_id);
       incident.linked_sos = alert ?? null;
       const paths = String(incident.description ?? '').split(/[\r\n]+/).map(line => line.split('|').pop()?.trim());
-      const attached = media.filter((m: any) => m.site_id === incident.site_id && m.device_identifier === incident.device_identifier &&
+      const attached = media.filter((m: any) => links.some((l: any) => l.incident_id === incident.id && l.media_id === m.id) ||
+        m.site_id === incident.site_id && m.device_identifier === incident.device_identifier &&
         (incident.sos_event_id && m.sos_event_id === incident.sos_event_id || paths.includes(m.storage_path)));
       const evidence = { photos: [] as any[], audio: [] as any[] };
       for (const m of attached) {

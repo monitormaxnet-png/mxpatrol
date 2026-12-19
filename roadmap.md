@@ -2,7 +2,10 @@
 - [x] Restore automatic event refresh and reconnect recovery in the existing Control Room; datalogs use the existing 30s fallback because they are not realtime-published.
 - [x] Display private photo thumbnails, full-image viewing and captured metadata in the assistant; opened activity panels now update instead of retaining snapshots.
 - [x] Four targeted refresh tests and simulated signed-in photo/reconnect checks passed; no publishing, schema changes or APK rebuild.
-- [ ] Full per-event review, incident attachment and investigation actions are deferred: require a separately approved development budget.
+- [x] Photos and recordings: view/play, attach to an open incident, create an incident, or mark reviewed; indicators stay flagged until each item is decided; attached evidence shows in incident details and incident PDFs. Tests and a simulated preview walkthrough passed.
+- [ ] Update the live WhatsApp report services so WhatsApp incident PDFs include controller-attached evidence: waits for user approval.
+- [ ] Confirm attach/create/review with a real RG360 photo and recording: needs the device.
+- [ ] Review actions for scans, datalogs and SOS are not built yet: need a separate request.
 
 # RG360 offline NFC recognition
 - [x] Persist tenant-scoped verified checkpoints and distinguish offline recognition from pending server verification.

@@ -84,6 +84,15 @@ describe('Audited reporting rules', () => {
     const input=await loadReportInput(mockClient({incidents:[incident],incident_report_photos:[media,{...media,device_identifier:'device-b'},{...media,site_id:'site-b'}]}),{...options,type:'incident'});
     expect(input.incidentEvidence?.incident.audio).toHaveLength(1); expect(input.incidentEvidence?.incident.photos).toHaveLength(0);
   });
+  it('includes photos and recordings a controller attached, from any device at an authorized site', async () => {
+    const incident={id:'incident',company_id:'company-a',site_id:'site-a',device_identifier:'device-a',created_at:'2026-12-09T06:00:00Z'};
+    const media=(id:string,extra:any={})=>({id,company_id:'company-a',site_id:'site-a',device_identifier:'device-b',storage_path:'company-a/site-a/'+id+'.jpg',media_type:'photo',...extra});
+    const link=(media_id:string,incident_id='incident')=>({company_id:'company-a',media_id,incident_id,decision:'attached'});
+    const input=await loadReportInput(mockClient({incidents:[incident],incident_report_photos:[media('p1'),media('p2'),media('a1',{media_type:'audio'}),media('unlinked'),media('reviewed')],
+      evidence_reviews:[link('p1'),link('p2'),link('a1'),link('unlinked','other-incident'),{company_id:'company-a',media_id:'reviewed',incident_id:null,decision:'reviewed'}]}),{...options,type:'incident'});
+    expect(input.incidentEvidence?.incident.photos.map((p:any)=>p.id)).toEqual(['p1','p2']);
+    expect(input.incidentEvidence?.incident.audio.map((a:any)=>a.id)).toEqual(['a1']);
+  });
   it('distinguishes data, PDF, upload and delivery failures without exposing provider details', () => {
     const messages=['data','pdf','upload','delivery'].map(stage=>reportFailureMessage(reportFailure(stage as any,new Error('private details'))));
     expect(new Set(messages).size).toBe(4); expect(messages.some(m=>m.includes('private details'))).toBe(false);

@@ -2,7 +2,8 @@
 // Row events are wake-ups only; queries refetch with their existing access controls.
 export const realtimeQueryKeys: Record<string, string[]> = {
   alerts: ["alerts", "assistant_owner_scoped_dashboard"],
-  incident_report_photos: ["dashboard_incident_photo_activity", "dashboard_recording_activity"],
+  // Review decisions refresh with the media so pending flags recover after a reconnect.
+  incident_report_photos: ["dashboard_incident_photo_activity", "dashboard_recording_activity", "evidence_reviews"],
   data_log_submissions: ["assistant_data_log_submissions", "assistant_owner_scoped_dashboard"],
   scan_logs: [
     "scan_logs",

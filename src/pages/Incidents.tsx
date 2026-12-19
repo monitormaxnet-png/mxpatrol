@@ -40,6 +40,7 @@ import { realtimeStatusLabel, useRealtimeConnectionStatus } from "@/hooks/useRea
 import { useUserRole } from "@/hooks/useUserRole";
 import { useSites, type Site } from "@/hooks/useSites";
 import { supabase } from "@/integrations/supabase/client";
+import { IncidentEvidence } from "@/components/command-center/EvidenceReview";
 
 type IncidentRow = {
   id: string;
@@ -614,7 +615,7 @@ const Incidents = () => {
                     <EvidencePanel evidence={detailEvidence} photos={filteredIncidentPhotos} onView={viewPhoto} onOpenIncident={openIncidentFromPhoto} />
                   </TabsContent>
                   <TabsContent value="timeline" className="mt-5"><TimelinePanel timeline={timeline} expanded /></TabsContent>
-                  <TabsContent value="evidence" className="mt-5"><EvidencePanel evidence={detailEvidence} photos={filteredIncidentPhotos} onView={viewPhoto} onOpenIncident={openIncidentFromPhoto} expanded /></TabsContent>
+                  <TabsContent value="evidence" className="mt-5 space-y-5"><IncidentEvidence incidentId={selected.id} companyId={selected.company_id} /><EvidencePanel evidence={detailEvidence} photos={filteredIncidentPhotos} onView={viewPhoto} onOpenIncident={openIncidentFromPhoto} expanded /></TabsContent>
                   <TabsContent value="linked" className="mt-5"><LinkedRecords incident={selected} siteName={selectedSiteName} expanded /></TabsContent>
                   <TabsContent value="notes" className="mt-5"><SummarySection title="Operational Notes"><p className="whitespace-pre-wrap text-sm leading-7 text-slate-300">{selected.description || "No notes have been added yet."}</p></SummarySection></TabsContent>
                 </Tabs>

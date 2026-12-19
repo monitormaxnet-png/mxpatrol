@@ -14,6 +14,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { LiveSecureDeviceManagementPanel } from '@/components/command-center/LiveSecureDeviceManagementPanel';
 import GuardVoiceAutoPlayer from '@/components/command-center/GuardVoiceAutoPlayer';
 import ControlRoomVoiceMessagePanel from '@/components/command-center/ControlRoomVoiceMessagePanel';
+import { EvidenceActions, IncidentEvidence, RecordingEventCard, useEvidenceDecisions, type EvidenceIncidentOption } from '@/components/command-center/EvidenceReview';
+import { evidenceStatus, pendingEvidenceCount, type EvidenceDecision } from '@/lib/evidenceReview';
 import { DemoLocationDialog } from '@/components/checkpoints/DemoLocationDialog';
 import { AssistantCheckpointEditor } from '@/components/checkpoints/AssistantCheckpointEditor';
 import { DEMO_COMPANY_ID } from '@/lib/demoCheckpoints';
@@ -105,7 +107,7 @@ type DashboardIncident = { id: string; resolved?: boolean | null; severity?: str
 type DashboardScan = { id: string; scanned_at?: string | null; tag_status?: string | null; device_identifier?: string | null; checkpoints?: { name?: string | null } | null; guards?: { full_name?: string | null } | null };
 type DatalogSubmission = { id: string; submitted_at?: string | null; datalog_value?: string | null; responses_json?: any; site_id?: string | null; checkpoint_id?: string | null; sites?: { name?: string | null } | null; checkpoints?: { name?: string | null; data_log_label?: string | null } | null };
 type IncidentPhotoActivity = { id: string; captured_at?: string | null; created_at?: string | null; company_id?: string | null; site_id?: string | null; device_identifier?: string | null; storage_path?: string | null; media_type?: string | null; gps_lat?: number | null; gps_lng?: number | null; gps_accuracy?: number | null; sites?: { name?: string | null } | null };
-type RecordingActivity = { id: string; captured_at?: string | null; created_at?: string | null; company_id?: string | null; site_id?: string | null; device_identifier?: string | null; storage_path?: string | null; filename?: string | null; media_type?: string | null; duration_seconds?: number | null };
+type RecordingActivity = { id: string; captured_at?: string | null; created_at?: string | null; company_id?: string | null; site_id?: string | null; device_identifier?: string | null; storage_path?: string | null; filename?: string | null; media_type?: string | null; duration_seconds?: number | null; gps_lat?: number | null; gps_lng?: number | null; gps_accuracy?: number | null; sites?: { name?: string | null } | null };
 type ActivityType = 'scans' | 'photos' | 'datalog' | 'sos' | 'recordings';
 type ActivityAckRow = { activity_type: ActivityType; acknowledged_at: string | null };
 type LiveCheckpointRow = { id: string; session_id?: string | null; patrol_session_id?: string | null; status?: string | null; scheduled_at?: string | null; scheduled_order?: number | null; checkpoint_name_snapshot?: string | null; scanned_at?: string | null; checkpoints?: { name?: string | null } | null };
@@ -366,7 +368,7 @@ export default function CommandCenter() {
       const client = supabase as any;
       let query = client
         .from('incident_report_photos')
-        .select('id, captured_at, created_at, company_id, site_id, device_identifier, storage_path, media_type, filename, duration_seconds')
+        .select('id, captured_at, created_at, company_id, site_id, device_identifier, storage_path, media_type, filename, duration_seconds, gps_lat, gps_lng, gps_accuracy, sites(name)')
         .eq('company_id', activityCompanyId!)
         .gte('captured_at', startOfDay(0).toISOString())
         .order('captured_at', { ascending: false })
@@ -379,6 +381,8 @@ export default function CommandCenter() {
         .map((row) => ({ ...row, filename: row.filename ?? row.storage_path?.split('/').pop() ?? null }));
     },
   });
+
+  const evidenceDecisions = useEvidenceDecisions(activityCompanyId, startOfDay(0).toISOString(), DASHBOARD_POLL_MS);
 
   const activityAcknowledgements = useQuery({
     queryKey: ['dashboard_activity_acknowledgements', user?.id, activityCompanyId, selectedSiteId],
@@ -998,7 +1002,12 @@ export default function CommandCenter() {
     sos: latestIso(todaySosAlerts, (row) => row.created_at),
     recordings: latestIso(todayRecordings, (row) => row.captured_at ?? row.created_at),
   };
-  const activityUnseen = (activityType: ActivityType) => isNewerThanAck(activityLatest[activityType], ackMap.get(activityType));
+  // Photos and recordings stay flagged until a controller reviews or attaches each one; opening the panel is not a review.
+  const todayDecisions = evidenceDecisions.data ?? [];
+  const pendingEvidence = { photos: pendingEvidenceCount(todayIncidentPhotos, todayDecisions), recordings: pendingEvidenceCount(todayRecordings, todayDecisions) };
+  const activityUnseen = (activityType: ActivityType) => (activityType === 'photos' || activityType === 'recordings') && evidenceDecisions.isSuccess
+    ? pendingEvidence[activityType] > 0
+    : isNewerThanAck(activityLatest[activityType], ackMap.get(activityType));
   const patrolCounts = patrolStatusCounts(todayPatrolRows);
   const totalPatrols = Object.values(patrolCounts).reduce((total, value) => total + value, 0) || todayPatrolRows.length;
   const activityBuckets = Array.from({ length: 12 }, (_, index) => {
@@ -1084,7 +1093,7 @@ export default function CommandCenter() {
                     <Shortcut onClick={() => submit('patrol report')} icon={FileText} label='Patrol Report' />
                     <Shortcut onClick={() => { setInlinePanel(null); submit('menu'); }} icon={X} label='Close Panel' />
                   </div>
-                  {messages.map((message) => message.from === 'user' ? <UserBubble key={message.id}>{message.body}</UserBubble> : <AssistantBubble key={message.id} title={message.title ?? 'MX PATROL'}>{message.activityType ? <ActivityDrilldown type={message.activityType} site={selectedSite} companyId={activityCompanyId} devices={siteDevices} scans={todayRows.scans} photos={todayIncidentPhotos} dataLogs={todayDataLogs} sosAlerts={todaySosAlerts} recordings={todayRecordings} /> : message.menuKey ? <MenuView site={selectedSite} node={menuNode(message.menuKey)} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /> : message.body}</AssistantBubble>)}
+                  {messages.map((message) => message.from === 'user' ? <UserBubble key={message.id}>{message.body}</UserBubble> : <AssistantBubble key={message.id} title={message.title ?? 'MX PATROL'}>{message.activityType ? <ActivityDrilldown type={message.activityType} site={selectedSite} companyId={activityCompanyId} devices={siteDevices} scans={todayRows.scans} photos={todayIncidentPhotos} dataLogs={todayDataLogs} sosAlerts={todaySosAlerts} recordings={todayRecordings} decisions={todayDecisions} incidents={openIncidents} canReview={canManage} /> : message.menuKey ? <MenuView site={selectedSite} node={menuNode(message.menuKey)} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /> : message.body}</AssistantBubble>)}
                   {pendingConfirm ? <div className='rounded-xl border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-100'><p className='font-bold'>{pendingConfirm.label}</p><div className='mt-2 flex gap-2'><button type='button' onClick={() => submit('confirm')} className='rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 font-semibold text-emerald-200'>Confirm</button><button type='button' onClick={() => submit('cancel')} className='rounded-lg border border-white/10 px-3 py-2 font-semibold text-slate-300'>Cancel</button></div></div> : null}
                   {inlinePanel ? <div className='rounded-xl border border-emerald-400/20'>{inlinePanel}</div> : null}
                   <div ref={messagesEndRef} aria-hidden='true' />
@@ -1480,16 +1489,19 @@ function SiteActivityTodayMatrix({ site, counts, unseen, onOpen }: { site: strin
   </div>;
 }
 
-function ActivityDrilldown({ type, site, companyId, devices, scans, photos, dataLogs, sosAlerts, recordings }: { type: ActivityType; site: string; companyId: string | null; devices: DashboardDevice[]; scans: DashboardScan[]; photos: IncidentPhotoActivity[]; dataLogs: DatalogSubmission[]; sosAlerts: DashboardAlert[]; recordings: RecordingActivity[] }) {
+function ActivityDrilldown({ type, site, companyId, devices, scans, photos, dataLogs, sosAlerts, recordings, decisions, incidents, canReview }: { type: ActivityType; site: string; companyId: string | null; devices: DashboardDevice[]; scans: DashboardScan[]; photos: IncidentPhotoActivity[]; dataLogs: DatalogSubmission[]; sosAlerts: DashboardAlert[]; recordings: RecordingActivity[]; decisions: EvidenceDecision[]; incidents: EvidenceIncidentOption[]; canReview: boolean }) {
+  const deviceLabel = (identifier?: string | null) => devices.find((device) => device.device_identifier === identifier)?.device_name ?? identifier ?? 'Device not recorded';
+  // Evidence still awaiting a decision is listed first so it is never pushed out of view by reviewed items.
+  const pendingFirst = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => Number(evidenceStatus(a.id, decisions).state !== 'pending') - Number(evidenceStatus(b.id, decisions).state !== 'pending')).slice(0, 30);
   const empty = <p className='text-slate-400'>No {activityTitle(type).toLowerCase()} records for {site} today.</p>;
   if (type === 'scans') return scans.length ? <ReportRows rows={scans.slice(0, 12).map((row) => ({ label: row.checkpoints?.name ?? row.device_identifier ?? 'Checkpoint scan', value: assistantTime(row.scanned_at) ?? '--:--', meta: row.tag_status ?? undefined }))} empty='' /> : empty;
-  if (type === 'photos') return photos.length ? <div className='space-y-3'>{photos.slice(0, 12).map((row) => <PhotoEventCard key={row.id} photo={row} companyId={companyId} deviceName={devices.find((device) => device.device_identifier === row.device_identifier)?.device_name ?? row.device_identifier ?? 'Device not recorded'} />)}</div> : empty;
+  if (type === 'photos') return photos.length ? <div className='space-y-3'>{pendingFirst(photos).map((row) => <PhotoEventCard key={row.id} photo={row} companyId={companyId} deviceName={deviceLabel(row.device_identifier)} actions={<EvidenceActions media={row} kind='photo' decisions={decisions} incidents={incidents} canReview={canReview} />} />)}</div> : empty;
   if (type === 'datalog') return <CurrentDatalogEntries rows={dataLogs} />;
   if (type === 'sos') return sosAlerts.length ? <AlertRows rows={sosAlerts} /> : empty;
-  return recordings.length ? <ReportRows rows={recordings.slice(0, 12).map((row) => ({ label: row.filename ?? row.storage_path?.split('/').pop() ?? 'Recording', value: assistantTime(row.captured_at ?? row.created_at) ?? '--:--', meta: row.device_identifier ?? undefined }))} empty='' /> : empty;
+  return recordings.length ? <div className='space-y-3'>{pendingFirst(recordings).map((row) => <RecordingEventCard key={row.id} recording={row} companyId={companyId} deviceName={deviceLabel(row.device_identifier)} actions={<EvidenceActions media={row} kind='recording' decisions={decisions} incidents={incidents} canReview={canReview} />} />)}</div> : empty;
 }
 
-function PhotoEventCard({ photo, companyId, deviceName }: { photo: IncidentPhotoActivity; companyId: string | null; deviceName: string }) {
+function PhotoEventCard({ photo, companyId, deviceName, actions }: { photo: IncidentPhotoActivity; companyId: string | null; deviceName: string; actions?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [imageError, setImageError] = useState(false);
   const allowed = !!companyId && photo.company_id === companyId;
@@ -1521,6 +1533,7 @@ function PhotoEventCard({ photo, companyId, deviceName }: { photo: IncidentPhoto
       </button> : <div className='flex h-24 w-24 shrink-0 items-center justify-center rounded-lg bg-white/5 text-xs text-slate-400'>{image.isLoading ? <Loader2 className='h-5 w-5 animate-spin' /> : <button type='button' onClick={() => { setImageError(false); void image.refetch(); }}>Photo unavailable<br />Retry</button>}</div>}
       {metadata}
     </div>
+    {actions}
     <Dialog open={open} onOpenChange={setOpen}><DialogContent className='max-w-3xl border-white/10 bg-slate-950 text-white'>
       <DialogTitle>Captured Photo</DialogTitle><DialogDescription>Original field evidence. Viewing does not create an incident.</DialogDescription>
       {image.data && !imageError ? <img src={image.data} alt='Full captured photo' onError={() => setImageError(true)} className='max-h-[70vh] w-full object-contain' /> : <p>Photo unavailable. Close and retry.</p>}
@@ -2479,7 +2492,16 @@ function CurrentDatalogEntries({ rows }: { rows: DatalogSubmission[] }) {
 function Summary({ devices, alerts, incidents, patrols, scans }: { devices: any[]; alerts: any[]; incidents: any[]; patrols: AssistantPatrolRow[]; scans: any[] }) { return <MetricGrid items={[['Devices Online', devices.filter((row) => row.status === 'online').length], ['Devices Offline', devices.filter((row) => row.status === 'offline').length], ['Active Patrols', patrols.filter((row) => ['active', 'in_progress'].includes(String(row.status))).length], ['Completed', filterPatrols(patrols, 'completed').length], ['Incidents', incidents.length], ['SOS', alerts.filter((row: any) => row.type === 'panic_button' && !row.is_read).length], ['Scans', scans.length]]} />; }
 function Attention({ devices, alerts, patrols }: { devices: any[]; alerts: any[]; patrols: AssistantPatrolRow[] }) { return <MetricGrid items={[['Open Alerts', alerts.filter((row: any) => !row.is_read).length], ['SOS Alerts', alerts.filter((row: any) => row.type === 'panic_button').length], ['Offline Devices', devices.filter((row) => row.status === 'offline').length], ['Missed Patrols', filterPatrols(patrols, 'missed').length]]} />; }
 function DeviceList({ devices, offlineOnly }: { devices: any[]; offlineOnly?: boolean }) { const rows = offlineOnly ? devices.filter((row) => row.status === 'offline') : devices; if (!rows.length) return <p>{offlineOnly ? 'All devices are online.' : 'No devices found for this site.'}</p>; return <div className='space-y-2'>{rows.slice(0, 10).map((device) => <div key={device.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'><b>{device.device_name ?? device.device_identifier ?? 'Device'}</b><p className='text-slate-400'>{device.device_identifier ? `${device.device_identifier} - ` : ''}{device.status ?? 'unknown'}</p></div>)}</div>; }
-function IncidentList({ rows }: { rows: any[] }) { if (!rows.length) return <p>No incidents match this view for the active site.</p>; return <div className='space-y-2'>{rows.slice(0, 8).map((incident) => <div key={incident.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'><b>{incident.title ?? incident.incident_type ?? 'Incident'}</b><p className='text-slate-400'>{incident.severity ?? 'normal'} - {incident.resolved ? 'Resolved' : 'Open'} - {assistantDate(incident.created_at) ?? ''}</p></div>)}</div>; }
+function IncidentList({ rows }: { rows: any[] }) {
+  const [evidenceFor, setEvidenceFor] = useState<string | null>(null);
+  if (!rows.length) return <p>No incidents match this view for the active site.</p>;
+  return <div className='space-y-2'>{rows.slice(0, 8).map((incident) => <div key={incident.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'>
+    <b>{incident.title ?? incident.incident_type ?? 'Incident'}</b>
+    <p className='text-slate-400'>{incident.severity ?? 'normal'} - {incident.resolved ? 'Resolved' : 'Open'} - {assistantDate(incident.created_at) ?? ''}</p>
+    <button type='button' className='mt-2 text-xs font-semibold text-cyan-300 underline-offset-2 hover:underline' onClick={() => setEvidenceFor((current) => current === incident.id ? null : incident.id)}>{evidenceFor === incident.id ? 'Hide attached evidence' : 'View attached evidence'}</button>
+    {evidenceFor === incident.id ? <div className='mt-2'><IncidentEvidence incidentId={incident.id} companyId={incident.company_id} /></div> : null}
+  </div>)}</div>;
+}
 function DemoCheckpointManagement({ siteId, siteName, initialHistory = false }: { siteId: string | null; siteName: string; initialHistory?: boolean }) {
   const { isPlatformOwner } = usePlatformAdmin();
   const [showHistory, setShowHistory] = useState(initialHistory);

@@ -2123,6 +2123,59 @@ export type Database = {
           },
         ]
       }
+      evidence_reviews: {
+        Row: {
+          company_id: string
+          created_at: string
+          decided_by: string
+          decision: string
+          id: string
+          incident_id: string | null
+          media_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          decided_by: string
+          decision: string
+          id?: string
+          incident_id?: string | null
+          media_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          decided_by?: string
+          decision?: string
+          id?: string
+          incident_id?: string | null
+          media_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "evidence_reviews_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "evidence_reviews_incident_id_fkey"
+            columns: ["incident_id"]
+            isOneToOne: false
+            referencedRelation: "incidents"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "evidence_reviews_media_id_fkey"
+            columns: ["media_id"]
+            isOneToOne: false
+            referencedRelation: "incident_report_photos"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       guard_biometric_enrollments: {
         Row: {
           authorized_by: string | null

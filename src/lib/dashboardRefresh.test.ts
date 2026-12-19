@@ -3,7 +3,7 @@ import { allDashboardRefreshQueryKeys, realtimeQueryKeys } from './dashboardRefr
 
 describe('Control Room event refresh', () => {
   it('refreshes both photo and recording views on field media events', () => {
-    expect(realtimeQueryKeys.incident_report_photos).toEqual(['dashboard_incident_photo_activity', 'dashboard_recording_activity']);
+    expect(realtimeQueryKeys.incident_report_photos).toEqual(['dashboard_incident_photo_activity', 'dashboard_recording_activity', 'evidence_reviews']);
   });
   it('refreshes datalog views and the owner-selected company panel', () => {
     expect(realtimeQueryKeys.data_log_submissions).toContain('assistant_data_log_submissions');

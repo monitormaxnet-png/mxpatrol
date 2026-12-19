@@ -6,7 +6,7 @@ export type EvidenceMedia = {
   id: string; company_id?: string | null; site_id?: string | null; device_identifier?: string | null;
   captured_at?: string | null; created_at?: string | null; gps_lat?: number | null; gps_lng?: number | null;
 };
-export type EvidenceState = 'pending' | 'reviewed' | 'attached';
+type EvidenceState = 'pending' | 'reviewed' | 'attached';
 
 export function evidenceStatus(mediaId: string, decisions: EvidenceDecision[]): { state: EvidenceState; incidentIds: string[] } {
   const own = decisions.filter((row) => row.media_id === mediaId);

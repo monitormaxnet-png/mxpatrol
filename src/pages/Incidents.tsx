@@ -392,14 +392,24 @@ const Incidents = () => {
       const selectedPhotoNotes = incidentPhotos.filter((photo) => selectedPhotoIds.includes(photo.id)).map((photo) => `Evidence photo | ${photo.storage_path}`);
       const selectedSosNotes = sosAlerts.filter((alert) => selectedSosAlertIds.includes(alert.id)).map((alert) => `SOS alert | ${alert.id} | ${alert.message}`);
       const description = [form.description.trim(), selectedSite ? `Reporting site: ${selectedSite.name}` : "", ...selectedPhotoNotes, ...selectedSosNotes].filter(Boolean).join("\n");
-      const { error: insertError } = await (supabase as any).from("incidents").insert({
+      const { data: created, error: insertError } = await (supabase as any).from("incidents").insert({
         title: form.title.trim(),
         description,
         severity: form.severity,
         location_lat: selectedSite?.gps_lat ?? null,
         location_lng: selectedSite?.gps_lng ?? null,
-      });
+      }).select("id, company_id").single();
       if (insertError) throw insertError;
+      // Record the attachment so the Control Room stops showing these photos as pending review.
+      if (created?.id && user?.id && selectedPhotoIds.length) {
+        const { error: linkError } = await (supabase as any).from("evidence_reviews").upsert(
+          selectedPhotoIds.map((mediaId) => ({ company_id: created.company_id, media_id: mediaId, incident_id: created.id, decision: "attached", decided_by: user.id })),
+          { onConflict: "media_id,incident_id", ignoreDuplicates: true },
+        );
+        if (linkError) toast.warning("Incident created, but the photos still show as pending review in the Control Room.");
+        await queryClient.invalidateQueries({ queryKey: ["evidence_reviews"] });
+        await queryClient.invalidateQueries({ queryKey: ["incident_evidence"] });
+      }
       toast.success("Incident created");
       resetForm();
       setIsCreateOpen(false);

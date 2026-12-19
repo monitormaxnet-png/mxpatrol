@@ -15,6 +15,7 @@ export type ScanResultCode =
   | "CHECKPOINT_NOT_IN_ROUTE"
   | "CHECKPOINT_REQUIRES_DATA"
   | "OFFLINE_SAVED"
+  | "OFFLINE_PENDING"
   | "SYNCED"
   | "DEVICE_NOT_ENROLLED"
   | "ERROR";
@@ -100,7 +101,9 @@ export const describeScanResult = (result: StructuredScanResult): ScanFeedback =
     case "UNREGISTERED_CHECKPOINT":
       return { uiState: "unregistered", tone: "danger", title: "Scan not successful", detail: "Checkpoint not registered | Scan recorded for review", holdMs: 3000, sound: "error" };
     case "OFFLINE_SAVED":
-      return { uiState: "success_offline", tone: "warning", title: "Scan recorded", detail: "Saved offline | Sync pending", holdMs: 2600, sound: "offline-queued" };
+      return { uiState: "success_offline", tone: "info", title: "Registered — Saved Offline", detail: `${checkpointName} | Registered — Saved Offline | Sync pending`, holdMs: 2600, sound: "offline-queued" };
+    case "OFFLINE_PENDING":
+      return { uiState: "pending_verification", tone: "info", title: "Pending Verification", detail: "Pending Verification | Saved Offline | Verify when connected", holdMs: 2600, sound: "offline-queued" };
     case "SYNCED":
       return { uiState: "success", tone: "good", title: "Scan recorded", detail: "Queued scan synchronized", holdMs: 2000, sound: "sync-complete" };
     case "DEVICE_NOT_ENROLLED":

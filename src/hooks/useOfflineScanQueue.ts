@@ -1,10 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
-import { findCheckpointForNfcTag } from "@/lib/nfcWorkflow";
 import { saveDeviceScan } from "@/lib/deviceScan";
 import { normalizeNfcUid } from "@/lib/nfcUid";
 import { playFeedbackSound } from "@/lib/feedbackSound";
+import { forgetCheckpointTag, rememberVerifiedCheckpoint } from "@/lib/checkpointCache";
 
 export type QueuedScan = {
   id: string;
@@ -31,6 +30,8 @@ export type QueuedScan = {
 };
 
 const STORAGE_KEY = "offline_scan_queue";
+const QUEUE_CHANGED = "mxpatrol-offline-scans-changed";
+let syncInFlight: Promise<void> | null = null;
 const describeError = (error: unknown) => {
   if (error instanceof Error) return error.message;
   try {
@@ -50,6 +51,7 @@ function loadQueue(): QueuedScan[] {
 
 function saveQueue(queue: QueuedScan[]) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(queue));
+  window.dispatchEvent(new Event(QUEUE_CHANGED));
 }
 
 export function useOfflineScanQueue() {
@@ -59,47 +61,26 @@ export function useOfflineScanQueue() {
   const enqueue = useCallback((scan: Omit<QueuedScan, "id">) => {
     const id = crypto.randomUUID();
     const entry: QueuedScan = { ...scan, id, client_scan_id: scan.client_scan_id ?? id };
-    setQueue((prev) => {
-      const next = [...prev, entry];
-      saveQueue(next);
-      return next;
-    });
+    // Persist synchronously: a storage failure must not claim that the scan is saved.
+    saveQueue([...loadQueue(), entry]);
   }, []);
 
   const syncQueue = useCallback(async () => {
+    if (syncInFlight) return syncInFlight;
     const pending = loadQueue();
     if (pending.length === 0 || !navigator.onLine) return;
 
     setSyncing(true);
-    const failed: QueuedScan[] = [];
+    syncInFlight = (async () => {
+    const completed = new Set<string>();
 
     for (const scan of pending) {
       try {
         const normalizedTagUid = scan.tag_uid ? normalizeNfcUid(scan.tag_uid) : null;
-        let checkpointId = scan.checkpoint_id;
-        let siteId = scan.site_id ?? null;
-        let tagStatus = scan.tag_status ?? "registered";
-
-        if (!checkpointId && (tagStatus === "unregistered" || tagStatus === "pending_registration") && normalizedTagUid) {
-          const checkpoint = await findCheckpointForNfcTag(scan.company_id, normalizedTagUid);
-
-          if (checkpoint) {
-            checkpointId = checkpoint.id;
-            siteId = checkpoint.site_id ?? siteId;
-            tagStatus = "registered";
-          } else {
-            const { data: reviewedTags, error: reviewedTagError } = await supabase
-              .from("pending_nfc_tags")
-              .select("status")
-              .eq("company_id", scan.company_id)
-              .eq("tag_uid", normalizedTagUid)
-              .neq("status", "pending")
-              .order("last_seen_at", { ascending: false })
-              .limit(1);
-            if (reviewedTagError) throw reviewedTagError;
-            if (reviewedTags?.[0]?.status === "rejected") tagStatus = "rejected";
-          }
-        }
+        // The device endpoint, not a session-dependent client lookup, verifies the UID.
+        const checkpointId = scan.checkpoint_id;
+        const siteId = scan.site_id ?? null;
+        const tagStatus = scan.tag_status ?? "pending_registration";
         const savedScan = await saveDeviceScan({
           id: scan.id,
           guard_id: scan.guard_id,
@@ -124,6 +105,18 @@ export function useOfflineScanQueue() {
           data_log_responses: scan.data_log_responses ?? null,
         });
 
+        if (savedScan.checkpoint && normalizedTagUid) {
+          rememberVerifiedCheckpoint(scan.company_id, {
+            ...savedScan.checkpoint,
+            name: savedScan.checkpoint.name ?? "Registered checkpoint",
+            nfc_tag_id: normalizedTagUid,
+            patrol_id: null,
+          });
+        } else if (normalizedTagUid) {
+          forgetCheckpointTag(scan.company_id, normalizedTagUid);
+        }
+        completed.add(scan.id);
+
         console.info("[Scan] Offline replay result", {
           clientScanId: scan.client_scan_id ?? scan.id,
           code: savedScan.structured?.code ?? null,
@@ -143,23 +136,35 @@ export function useOfflineScanQueue() {
           scannedAt: scan.scanned_at,
         });      } catch (error) {
         console.warn(`[OfflineScanQueue] Scan sync failed ${describeError(error)}`);
-        failed.push(scan);
       }
     }
 
-    saveQueue(failed);
-    setQueue(failed);
-    setSyncing(false);
+    // Retain scans added while this batch was uploading.
+    saveQueue(loadQueue().filter((scan) => !completed.has(scan.id)));
 
-    const synced = pending.length - failed.length;
+    const synced = completed.size;
+    const failedCount = pending.length - synced;
     if (synced > 0) {
       playFeedbackSound("sync-complete");
       toast.success(`Synced ${synced} offline scan${synced > 1 ? "s" : ""}`);
     }
-    if (failed.length > 0) {
+    if (failedCount > 0) {
       playFeedbackSound("error");
-      toast.error(`${failed.length} scan${failed.length > 1 ? "s" : ""} failed to sync`);
+      toast.error(`${failedCount} scan${failedCount > 1 ? "s" : ""} failed to sync`);
     }
+    })();
+    try { await syncInFlight; }
+    finally { syncInFlight = null; setSyncing(false); }
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => setQueue(loadQueue());
+    window.addEventListener(QUEUE_CHANGED, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(QUEUE_CHANGED, refresh);
+      window.removeEventListener("storage", refresh);
+    };
   }, []);
 
   // Auto-sync when coming back online

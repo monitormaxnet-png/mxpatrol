@@ -1,3 +1,10 @@
+# RG360 offline NFC recognition
+- [x] Persist tenant-scoped verified checkpoints and distinguish offline recognition from pending server verification.
+- [x] Remove session-dependent offline replay lookups and prevent concurrent replay from losing newly queued scans.
+- [x] Run targeted regressions and simulated browser checks; review and correct catalog authorization, metadata retention and reconnect behavior.
+- [ ] Deploy authenticated checkpoint catalog and publish scanner changes only after user approval.
+- [ ] Confirm original failed scans on the physical RG360; requires real device and NFC tags.
+
 # WhatsApp Meta migration
 - [x] Correct and consolidate seven report renderers and scoped report inputs; preserve independent incident closure.
 - [x] Verify report calculations, long/multipage/empty output and mocked permissions/private delivery; document live verification gaps without deploying.

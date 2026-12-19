@@ -7,6 +7,7 @@ import { getPatrolDeviceInfo } from "@/lib/deviceInfo";
 import { saveDeviceScan } from "@/lib/deviceScan";
 import { normalizeNfcUid } from "@/lib/nfcUid";
 import type { StructuredScanResult } from "@/lib/scanResult";
+import { readCheckpointCache, rememberVerifiedCheckpoint, forgetCheckpointTag } from "@/lib/checkpointCache";
 
 export type ScanValidationResult = {
   valid: boolean;
@@ -18,6 +19,8 @@ export type ScanValidationResult = {
   reason?: string;
   requiresFaceVerification?: boolean;
   structured?: StructuredScanResult | null;
+  savedOffline?: boolean;
+  pendingVerification?: boolean;
 };
 
 type ScanGps = { lat: number; lng: number; accuracy?: number | null } | null;
@@ -70,7 +73,8 @@ export function useNfcScanProcessor({
         nfc_tag_id: cp.nfc_tag_id,
         normalized_nfc_tag_id: normalizeNfcUid(cp.nfc_tag_id),
       }));
-      const checkpoint = checkpoints.find((cp) => normalizeNfcUid(cp.nfc_tag_id) === normalizedTag);
+      const candidates = isOnline ? checkpoints : readCheckpointCache(companyId);
+      const checkpoint = candidates.find((cp) => normalizeNfcUid(cp.nfc_tag_id) === normalizedTag);
 
       console.debug(`[NFCScanner] checkpoint lookup ${safeStringify({
         rawScannedUid: tagId,
@@ -89,7 +93,7 @@ export function useNfcScanProcessor({
           checkpoint,
           checkpointName: checkpoint?.name,
           tagId: normalizedTag || tagId,
-          tagStatus: checkpoint ? "registered" : "unregistered",
+          tagStatus: checkpoint ? "registered" : "pending_registration",
           reason: "Company not configured",
         };
       }
@@ -102,7 +106,7 @@ export function useNfcScanProcessor({
           checkpoint,
           checkpointName: checkpoint?.name,
           tagId: normalizedTag || tagId,
-          tagStatus: checkpoint ? "registered" : "unregistered",
+          tagStatus: checkpoint ? "registered" : "pending_registration",
           reason: "Duplicate NFC read ignored (within 3 second debounce window)",
         };
       }
@@ -112,10 +116,11 @@ export function useNfcScanProcessor({
         checkpoint,
         checkpointName: checkpoint?.name,
         tagId: normalizedTag || tagId,
-        tagStatus: checkpoint ? "registered" : "unregistered",
+        tagStatus: checkpoint ? "registered" : "pending_registration",
+        pendingVerification: !checkpoint,
       };
     },
-    [checkpoints, companyId]
+    [checkpoints, companyId, isOnline]
   );
 
   const processScan = useCallback(
@@ -170,8 +175,15 @@ export function useNfcScanProcessor({
       recentScansRef.current.set(result.checkpoint?.id ?? result.tagId ?? tagId, Date.now());
 
       if (!isOnline) {
-        enqueue(scanData);
-        toast.info("Scan saved offline. It will sync when connected.");
+        try { enqueue(scanData); }
+        catch {
+          result.valid = false;
+          result.reason = "Local storage unavailable. Scan was not saved; please retry.";
+          onFailure?.(result);
+          return result;
+        }
+        result.savedOffline = true;
+        toast.info(result.pendingVerification ? "Pending Verification — Saved Offline" : "Registered — Saved Offline");
         onSuccess?.(result);
         return result;
       }
@@ -205,6 +217,14 @@ export function useNfcScanProcessor({
           result.checkpointName = savedScan.checkpoint.name ?? "Registered checkpoint";
         }
         result.tagStatus = savedScan.tagStatus as ScanValidationResult["tagStatus"];
+        result.pendingVerification = false;
+        if (savedScan.checkpoint && result.checkpoint) {
+          rememberVerifiedCheckpoint(companyId!, { ...result.checkpoint, patrol_id: result.checkpoint.patrol_id ?? null });
+        } else if (savedScan.structured?.code === "UNREGISTERED_CHECKPOINT" || savedScan.tagStatus === "unregistered" || savedScan.tagStatus === "rejected" || savedScan.tagStatus === "pending_registration") {
+          forgetCheckpointTag(companyId!, scanData.tag_uid!);
+          result.checkpoint = undefined;
+          result.checkpointName = undefined;
+        }
         if (result.tagStatus === "registered" && !result.checkpointName) {
           result.checkpointName = "Registered checkpoint";
         }
@@ -225,14 +245,22 @@ export function useNfcScanProcessor({
         onSuccess?.(result);
       } catch (error) {
         console.error(`[NFCScanner] Supabase scan save failed ${safeStringify(error)}`);
-        enqueue(scanData);
+        try { enqueue(scanData); }
+        catch {
+          result.valid = false;
+          result.reason = "Local storage unavailable. Scan was not saved; please retry.";
+          onFailure?.(result);
+          return result;
+        }
         const queuedResult: ScanValidationResult = {
           ...result,
-          valid: false,
-          reason: "Scan saved locally but Command Center did not receive it yet. Sync is queued.",
+          valid: true,
+          savedOffline: true,
+          pendingVerification: !result.checkpoint,
+          reason: "Scan saved locally. Server verification and sync are queued.",
         };
         toast.warning("Scan saved locally, but Command Center did not receive it yet.");
-        onFailure?.(queuedResult);
+        onSuccess?.(queuedResult);
         return queuedResult;
       }
 

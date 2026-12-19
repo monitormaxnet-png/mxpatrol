@@ -11,6 +11,7 @@ export type ScannerUiState =
   | "acquiring_gps"
   | "unregistered"
   | "success_offline"
+  | "pending_verification"
   | "offline_saved"
   | "duplicate"
   | "save_failed"
@@ -57,7 +58,8 @@ const statusConfig: Record<ScannerUiState, { label: string; sublabel: string; to
   patrol_completed: { label: "CHECKPOINT COMPLETE", sublabel: "PATROL COMPLETE", tone: "success", icon: Check },
   no_active_patrol: { label: "CHECKPOINT VERIFIED", sublabel: "NO ACTIVE PATROL MATCHED", tone: "success", icon: Check },
   awaiting_data: { label: "CHECKPOINT VERIFIED", sublabel: "DATA LOG REQUIRED", tone: "success", icon: Check },
-  success_offline: { label: "OFFLINE MODE", sublabel: "SCAN SAVED SECURELY", tone: "offline", icon: Cloud },
+  success_offline: { label: "REGISTERED", sublabel: "SAVED OFFLINE", tone: "offline", icon: Cloud },
+  pending_verification: { label: "PENDING VERIFICATION", sublabel: "SAVED OFFLINE · VERIFY WHEN CONNECTED", tone: "offline", icon: HelpCircle },
   offline_saved: { label: "OFFLINE MODE", sublabel: "SYNC WHEN CONNECTION RETURNS", tone: "offline", icon: Cloud },
   duplicate: { label: "ALREADY SCANNED", sublabel: "CHECKPOINT ALREADY RECORDED", tone: "warning", icon: AlertTriangle },
   out_of_order: { label: "WRONG CHECKPOINT", sublabel: "FOLLOW ROUTE ORDER", tone: "error", icon: X },
@@ -131,7 +133,7 @@ const ScannerRing = ({
           <div className="rg360-ring-icon">
             <Icon className={isBusy ? "h-12 w-12 animate-pulse" : "h-12 w-12"} />
           </div>
-          <h1>{config.label}</h1>
+          <h1 style={effectiveStatus === "pending_verification" || effectiveStatus === "success_offline" ? { fontSize: "1.15rem", overflowWrap: "normal", wordBreak: "normal" } : undefined}>{config.label}</h1>
           <p>{config.sublabel}</p>
           {checkpointLabel ? <strong>{checkpointLabel}</strong> : null}
         </div>

@@ -90,6 +90,8 @@ type ScannerRestrictedState = {
 
 type PairingCodeResponse = { ok?: boolean; display_code?: string; pairing_code?: string; expires_at?: string; error?: string };
 import { releaseRg360CameraMode } from "@/lib/rg360CameraMode";
+import { readCheckpointCache, replaceCheckpointCache, type CachedCheckpoint } from "@/lib/checkpointCache";
+import { signSecureDevicePayload } from "@/lib/secureDevice";
 
 const NFCScanner = () => {
   const queryClient = useQueryClient();
@@ -222,18 +224,17 @@ const NFCScanner = () => {
 
   // Checkpoints
   const { data: checkpoints = [] } = useQuery({
-    queryKey: ["checkpoints", companyId],
+    queryKey: ["scanner-checkpoints", companyId, localDeviceIdentifier],
+    initialData: () => readCheckpointCache(companyId),
+    initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("checkpoints")
-        .select("id, name, nfc_tag_id, site_id, patrol_id, location_lat, location_lng, data_log_enabled, data_log_label")
-        .eq("company_id", companyId!)
-        .order("sort_order");
-
-      if (error) {
-        console.error("[NFCScanner] checkpoints fetch failed", { companyId, error });
-        throw error;
+      const payload = { device_identifier: localDeviceIdentifier, company_id: companyId! };
+      const device_auth = await signSecureDevicePayload("checkpoint_catalog", localDeviceIdentifier, payload);
+      const { data: response, error } = await supabase.functions.invoke("device-checkpoints", { body: { ...payload, device_auth } });
+      if (error || !response?.ok || response.company_id !== companyId || !Array.isArray(response.checkpoints)) {
+        throw error ?? new Error("Checkpoint catalog unavailable; retaining verified cache");
       }
+      const data = response.checkpoints as CachedCheckpoint[];
 
       console.info("[NFCScanner] checkpoints loaded", {
         companyId,
@@ -255,10 +256,16 @@ const NFCScanner = () => {
         });
       }
 
+      replaceCheckpointCache(companyId!, data);
       return data;
     },
-    enabled: !!companyId,
+    enabled: !!companyId && isOnline,
+    retry: false,
   });
+
+  useEffect(() => {
+    if (isOnline && companyId) void queryClient.invalidateQueries({ queryKey: ["scanner-checkpoints", companyId, localDeviceIdentifier] });
+  }, [isOnline, companyId, localDeviceIdentifier, queryClient]);
 
   // Patrols (for verification_level)
   const { data: patrols = [] } = useQuery({
@@ -302,12 +309,12 @@ const NFCScanner = () => {
       setLastStructuredResult(structured);
       const registeredCheckpoint = result.tagStatus === "registered" && Boolean(result.checkpointName ?? result.checkpoint?.name);
 
-      const feedback = !isOnline
+      const feedback = result.savedOffline
         ? describeScanResult({
             success: true,
-            code: "OFFLINE_SAVED",
+            code: registeredCheckpoint ? "OFFLINE_SAVED" : "OFFLINE_PENDING",
             scan_id: null,
-            checkpoint: null,
+            checkpoint: result.checkpoint ? { id: result.checkpoint.id, name: result.checkpoint.name } : null,
             patrol: null,
             next_checkpoint: null,
             duplicate: false,
@@ -344,7 +351,7 @@ const NFCScanner = () => {
         queryClient.invalidateQueries({ queryKey: ["patrols"] });
         queryClient.invalidateQueries({ queryKey: ["dashboard"] });
       });
-      if (!isOnline && result.checkpoint?.data_log_enabled) {
+      if (result.savedOffline && result.checkpoint?.data_log_enabled) {
         const label = (result.checkpoint.data_log_label || "Datalog").trim() || "Datalog";
         setPendingDataLog({
           result: {
@@ -369,7 +376,7 @@ const NFCScanner = () => {
         setDataLogOpen(true);
         setScannerStatus("awaiting_data");
       }
-      signalScannerHaptic(registeredCheckpoint ? "success" : "unregistered");
+      signalScannerHaptic(registeredCheckpoint ? "success" : result.savedOffline ? "tag_detected" : "unregistered");
       console.info("[ScannerState]", {
         state: nextState,
         code: structured?.code ?? null,
@@ -380,7 +387,7 @@ const NFCScanner = () => {
         progress: formatProgress(structured?.patrol ?? null),
         gpsStatus,
       });
-      if (!(!isOnline && result.checkpoint?.data_log_enabled) && !(structured?.data_log_required && structured.data_log_form)) {
+      if (!(result.savedOffline && result.checkpoint?.data_log_enabled) && !(structured?.data_log_required && structured.data_log_form)) {
         setTimeout(() => setScannerStatus("scanning"), feedback.holdMs);
       }
     },
@@ -990,7 +997,7 @@ function formatMaintenanceCountdown(iso: string) {
 const getScanDisplayName = (result: ScanValidationResult) =>
   result.checkpointName
   ?? result.checkpoint?.name
-  ?? (result.tagStatus === "registered" ? "Registered checkpoint" : "Unregistered");
+  ?? (result.pendingVerification ? "Pending Verification" : result.tagStatus === "registered" ? "Registered checkpoint" : "Unregistered");
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -1111,7 +1118,9 @@ const getScannerFeedback = (
     case "success":
       return { tone: "is-good", title: "Checkpoint verified", detail: checkpointName ?? "Scan saved successfully." };
     case "success_offline":
-      return { tone: "is-warning", title: "Saved offline", detail: `${pendingCount} pending sync${pendingCount === 1 ? "" : "s"}.` };
+      return { tone: "is-info", title: "Registered — Saved Offline", detail: errorReason ?? `${pendingCount} pending sync${pendingCount === 1 ? "" : "s"}.` };
+    case "pending_verification":
+      return { tone: "is-info", title: "Pending Verification", detail: errorReason ?? "Saved offline. Verification will run when connected." };
     case "duplicate":
       return { tone: "is-warning", title: "Already scanned", detail: checkpointName ?? "Duplicate checkpoint scan detected." };
     case "unregistered":

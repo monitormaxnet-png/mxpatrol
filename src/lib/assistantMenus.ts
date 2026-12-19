@@ -119,9 +119,21 @@ export const ASSISTANT_MENUS: Record<string, MenuNode> = {
     parent: MANAGEMENT_HOME,
     items: [
       { label: 'View Checkpoints', action: 'checkpoints' },
+      { label: 'Demo Checkpoint Management', action: 'menu:management_demo_checkpoints' },
       { label: 'Missed Checkpoints', action: 'missed_checkpoints' },
       { label: 'Pending Unregistered Checkpoints', action: 'pending_nfc' },
       { label: 'Register Checkpoint', action: 'register_checkpoint' },
+      { label: 'Back', action: 'back' },
+    ],
+  },
+  management_demo_checkpoints: {
+    key: 'management_demo_checkpoints',
+    title: 'DEMO CHECKPOINT MANAGEMENT',
+    parent: 'management_checkpoints',
+    items: [
+      { label: 'Relocate all demo checkpoints', action: 'demo_relocate_all' },
+      { label: 'Update individual checkpoint location', action: 'demo_relocate_individual' },
+      { label: 'View previous locations', action: 'demo_location_history' },
       { label: 'Back', action: 'back' },
     ],
   },
@@ -319,7 +331,18 @@ function homeState(state: RouterState, nextMenu: string): RouterState {
   return { ...state, activeMenu: nextMenu, history: [] };
 }
 
-function applyAction(state: RouterState, action: string, canManage: boolean, isPlatformOwner = false): Resolution {
+export function assistantMenuItems(key: string, isPlatformOwner = false, canManageDemo = false): MenuItem[] {
+  const reports = reportMenuItems(key, isPlatformOwner);
+  return (reports.length ? reports : menuNode(key).items).filter((item) =>
+    (isPlatformOwner || !PLATFORM_OWNER_ONLY_ACTIONS.has(item.action)) &&
+    (canManageDemo || !(item.action.startsWith('demo_') || item.action === 'menu:management_demo_checkpoints')));
+}
+
+function applyAction(state: RouterState, action: string, canManage: boolean, isPlatformOwner = false, canManageDemo = false): Resolution {
+  if ((action.startsWith('demo_') || action === 'menu:management_demo_checkpoints') &&
+      (!canManage || !isPlatformOwner || !canManageDemo || state.mode !== 'management')) {
+    return { kind: 'denied', state, action };
+  }
   if (action === 'back') {
     const history = state.history ?? [];
     const historyParent = history[history.length - 1];
@@ -376,7 +399,7 @@ function applyAction(state: RouterState, action: string, canManage: boolean, isP
 export function resolveAssistantInput(
   state: RouterState,
   rawInput: string,
-  opts: { canManage: boolean; isPlatformOwner?: boolean },
+  opts: { canManage: boolean; isPlatformOwner?: boolean; canManageDemo?: boolean },
 ): Resolution {
   const input = normalize(rawInput);
   if (!input) return { kind: 'unknown', state };
@@ -386,35 +409,37 @@ export function resolveAssistantInput(
     return { kind: 'menu', state: homeState(state, key), menuKey: key };
   }
 
-  if (input === 'back') return applyAction(state, 'back', opts.canManage, opts.isPlatformOwner);
+  if (input === 'back') return applyAction(state, 'back', opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
 
   if (input === 'cancel' || input === 'exit' || input === 'stop') {
     const key = homeMenu(state.mode);
     return { kind: 'menu', state: homeState(state, key), menuKey: key };
   }
 
-  if (input === 'user' || input === 'user assistant') return applyAction(state, 'switch_user', opts.canManage, opts.isPlatformOwner);
+  if (input === 'user' || input === 'user assistant') return applyAction(state, 'switch_user', opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
   if (input === 'management' || input === 'management assistant' || input === 'admin') {
-    return applyAction(state, 'switch_management', opts.canManage, opts.isPlatformOwner);
+    return applyAction(state, 'switch_management', opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
   }
 
-  const node = menuNode(state.activeMenu);
-  const visibleReportItems = reportMenuItems(state.activeMenu, !!opts.isPlatformOwner);
-  const sourceItems = visibleReportItems.length ? visibleReportItems : node.items;
-  const menuItems = sourceItems.filter((item) => opts.isPlatformOwner || !PLATFORM_OWNER_ONLY_ACTIONS.has(item.action));
+  const menuItems = assistantMenuItems(state.activeMenu, !!opts.isPlatformOwner, !!opts.canManageDemo);
+  const demoIntent = input === 'demo checkpoint management' ? 'menu:management_demo_checkpoints'
+    : input === 'relocate all demo checkpoints' ? 'demo_relocate_all'
+    : input === 'update individual checkpoint location' ? 'demo_relocate_individual'
+    : input === 'view previous locations' ? 'demo_location_history' : null;
+  if (demoIntent) return applyAction(state, demoIntent, opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
 
   if (/^\d+$/.test(input)) {
     const index = Number(input);
     const item = menuItems[index - 1];
     if (!item) return { kind: 'unknown', state };
-    return applyAction(state, item.action, opts.canManage, opts.isPlatformOwner);
+    return applyAction(state, item.action, opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
   }
 
   const labelMatch = menuItems.find((item) => normalize(item.label).replace(/[^a-z0-9 ]/g, '').trim() === input.replace(/[^a-z0-9 ]/g, '').trim());
-  if (labelMatch) return applyAction(state, labelMatch.action, opts.canManage, opts.isPlatformOwner);
+  if (labelMatch) return applyAction(state, labelMatch.action, opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
 
   for (const [pattern, action] of NL_INTENTS) {
-    if (pattern.test(input)) return applyAction(state, action, opts.canManage, opts.isPlatformOwner);
+    if (pattern.test(input)) return applyAction(state, action, opts.canManage, opts.isPlatformOwner, opts.canManageDemo);
   }
 
   return { kind: 'unknown', state };

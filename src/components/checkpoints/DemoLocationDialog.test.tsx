@@ -1,6 +1,8 @@
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { supabase } from "@/integrations/supabase/client";
+import { ensureLocationPermission, getDeviceLocation } from "@/lib/deviceGeolocation";
 import { DemoLocationDialog } from "./DemoLocationDialog";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: { rpc: vi.fn() } }));
@@ -21,5 +23,49 @@ describe("demo location catalog loading", () => {
     fireEvent.change(screen.getByLabelText("Registered checkpoint latitude"), { target: { value: "-24.66" } });
     view.rerender(wrap([{ ...cp }]));
     expect(screen.getByLabelText("Registered checkpoint latitude")).toHaveValue(-24.66);
+  });
+});
+
+describe("assistant demo relocation", () => {
+  beforeEach(() => { vi.clearAllMocks(); vi.mocked(ensureLocationPermission).mockResolvedValue(undefined); });
+  const checkpoints = [
+    { id: "one", name: "Gate", location_lat: -24.65, location_lng: 25.98 },
+    { id: "two", name: "Kitchen", location_lat: -24.66, location_lng: 25.99 },
+  ];
+  const renderDialog = (bulk = true) => render(<QueryClientProvider client={new QueryClient()}>
+    <DemoLocationDialog checkpoints={checkpoints} triggerLabel="Relocate all demo checkpoints" selectAllOnOpen={bulk} />
+  </QueryClientProvider>);
+  it("selects all checkpoints and captures one GPS position before confirming a single bulk request", async () => {
+    vi.mocked(getDeviceLocation).mockResolvedValue({ lat: -24.7, lng: 26, accuracy: 8, source: "web" });
+    vi.mocked(supabase.rpc).mockResolvedValue({ error: null } as any);
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Relocate all demo checkpoints" }));
+    expect(screen.getByLabelText("Select Gate")).toBeChecked();
+    expect(screen.getByLabelText("Select Kitchen")).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Set selected to my current GPS" }));
+    await waitFor(() => expect(screen.getByLabelText("Kitchen latitude")).toHaveValue(-24.7));
+    expect(getDeviceLocation).toHaveBeenCalledTimes(1);
+    expect(supabase.rpc).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm new locations (2)" }));
+    await waitFor(() => expect(supabase.rpc).toHaveBeenCalledWith("relocate_demo_checkpoints", { p_updates: [
+      { checkpoint_id: "one", lat: -24.7, lng: 26 }, { checkpoint_id: "two", lat: -24.7, lng: 26 },
+    ] }));
+  });
+  it("updates only the individually selected checkpoint", async () => {
+    vi.mocked(supabase.rpc).mockResolvedValue({ error: null } as any);
+    renderDialog(false);
+    fireEvent.click(screen.getByRole("button", { name: "Relocate all demo checkpoints" }));
+    fireEvent.click(screen.getByLabelText("Select Gate"));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm new locations (1)" }));
+    await waitFor(() => expect(supabase.rpc).toHaveBeenCalledWith("relocate_demo_checkpoints", { p_updates: [{ checkpoint_id: "one", lat: -24.65, lng: 25.98 }] }));
+  });
+  it("does not write when GPS is unavailable or the owner cancels", async () => {
+    vi.mocked(getDeviceLocation).mockRejectedValue(new Error("No GPS"));
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Relocate all demo checkpoints" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set selected to my current GPS" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Set selected to my current GPS" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(supabase.rpc).not.toHaveBeenCalled();
   });
 });

@@ -299,3 +299,27 @@ describe("Reports category menu", () => {
     expect(resolveAssistantInput(mgmtState(), "device security reports", { canManage: true, isPlatformOwner: true })).toMatchObject({ kind: "unknown" });
   });
 });
+
+
+describe("MonitorMax demo management permissions", () => {
+  const owner = { canManage: true, isPlatformOwner: true, canManageDemo: true };
+  it("adds demo management only for an owner viewing MonitorMax and keeps numeric options aligned", () => {
+    expect(resolveAssistantInput(mgmtState("management_checkpoints"), "2", owner)).toMatchObject({ kind: "menu", menuKey: "management_demo_checkpoints" });
+    expect(resolveAssistantInput(mgmtState("management_checkpoints"), "2", manager)).toMatchObject({ kind: "action", action: "missed_checkpoints" });
+    expect(resolveAssistantInput(mgmtState("management_checkpoints"), "2", { ...owner, canManageDemo: false })).toMatchObject({ kind: "action", action: "missed_checkpoints" });
+  });
+  it("routes bulk, individual and history actions and returns to Checkpoints", () => {
+    const state = mgmtState("management_demo_checkpoints");
+    expect(resolveAssistantInput(state, "1", owner)).toMatchObject({ kind: "action", action: "demo_relocate_all" });
+    expect(resolveAssistantInput(state, "2", owner)).toMatchObject({ kind: "action", action: "demo_relocate_individual" });
+    expect(resolveAssistantInput(state, "3", owner)).toMatchObject({ kind: "action", action: "demo_location_history" });
+    expect(resolveAssistantInput(state, "4", owner)).toMatchObject({ kind: "menu", menuKey: "management_checkpoints" });
+  });
+  it("denies typed demo actions outside owner MonitorMax management context", () => {
+    for (const text of ["Demo Checkpoint Management", "Relocate all demo checkpoints", "Update individual checkpoint location", "View previous locations"]) {
+      expect(resolveAssistantInput(mgmtState(), text, manager)).toMatchObject({ kind: "denied" });
+      expect(resolveAssistantInput(mgmtState(), text, { ...owner, canManageDemo: false })).toMatchObject({ kind: "denied" });
+      expect(resolveAssistantInput(userState(), text, owner)).toMatchObject({ kind: "denied" });
+    }
+  });
+});

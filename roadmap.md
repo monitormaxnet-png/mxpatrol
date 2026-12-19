@@ -16,3 +16,8 @@
 - [x] Deploy WhatsApp functions; live checks reject invalid verification and unauthenticated sends without writing records.
 - [ ] Collect Meta configuration securely: user declined the secret form; four settings remain missing.
 - [ ] Verify real-number PDF retrieval and delivered/read callbacks: blocked by missing Meta settings. No production test records or web publishing.
+
+# Assistant demo checkpoint management
+- [x] Integrate MonitorMax owner-only bulk/individual relocation and scoped previous-location history into the existing assistant.
+- [x] Run 47 targeted regressions and verify bulk/individual controls and history as Terrence without moving real checkpoints.
+- [ ] Publish assistant changes only after explicit approval.

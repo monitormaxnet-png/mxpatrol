@@ -18,7 +18,9 @@ const readGps = async () => {
   return { lat: loc.lat.toFixed(7), lng: loc.lng.toFixed(7) };
 };
 
-export function DemoLocationDialog({ checkpoints }: { checkpoints: DemoCheckpoint[] }) {
+export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Location", selectAllOnOpen = false }: {
+  checkpoints: DemoCheckpoint[]; triggerLabel?: string; selectAllOnOpen?: boolean;
+}) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -42,7 +44,7 @@ export function DemoLocationDialog({ checkpoints }: { checkpoints: DemoCheckpoin
 
   const onOpenChange = (next: boolean) => {
     if (next) {
-      setSelected(new Set());
+      setSelected(new Set(selectAllOnOpen ? checkpoints.map((cp) => cp.id) : []));
       setCoords(Object.fromEntries(checkpoints.map((cp) => [cp.id, { lat: cp.location_lat?.toString() ?? "", lng: cp.location_lng?.toString() ?? "" }])));
     }
     setOpen(next);
@@ -74,14 +76,16 @@ export function DemoLocationDialog({ checkpoints }: { checkpoints: DemoCheckpoin
     setSaving(false);
     if (error) { toast.error("Location update failed: " + error.message); return; }
     toast.success(`${payload.updates.length} demonstration checkpoint${payload.updates.length === 1 ? "" : "s"} relocated`);
-    await queryClient.invalidateQueries({ queryKey: ["checkpoints"] });
+    await Promise.all(["checkpoints", "assistant_owner_scoped_dashboard", "assistant_demo_checkpoints", "assistant_demo_location_history", "scanner-checkpoints"].map((key) =>
+      queryClient.invalidateQueries({ queryKey: [key] })));
+
     setOpen(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
-        <Button variant="outline" className="border-cyan-400/40 text-cyan-200 hover:bg-cyan-400/10"><LocateFixed className="h-4 w-4" /> Update Demo Location</Button>
+        <Button variant="outline" className="border-cyan-400/40 text-cyan-200 hover:bg-cyan-400/10"><LocateFixed className="h-4 w-4" /> {triggerLabel}</Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] w-[calc(100vw-1rem)] overflow-y-auto border-white/10 bg-[#050914] text-slate-200 sm:max-w-3xl">
         <DialogHeader>
@@ -121,7 +125,7 @@ export function DemoLocationDialog({ checkpoints }: { checkpoints: DemoCheckpoin
             ))}
             <div className="flex gap-2 border-t border-white/10 pt-3">
               <Button variant="outline" className="flex-1" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
-              <Button className="flex-1 bg-emerald-500 text-black hover:bg-emerald-400" disabled={saving || selected.size === 0} onClick={() => void confirm()}>
+              <Button className="flex-1 bg-emerald-500 text-black hover:bg-emerald-400" disabled={saving || gpsBusy !== null || selected.size === 0} onClick={() => void confirm()}>
                 {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Confirm new locations ({selected.size})
               </Button>
             </div>

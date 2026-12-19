@@ -14,9 +14,13 @@ import { supabase } from '@/integrations/supabase/client';
 import { LiveSecureDeviceManagementPanel } from '@/components/command-center/LiveSecureDeviceManagementPanel';
 import GuardVoiceAutoPlayer from '@/components/command-center/GuardVoiceAutoPlayer';
 import ControlRoomVoiceMessagePanel from '@/components/command-center/ControlRoomVoiceMessagePanel';
+import { DemoLocationDialog } from '@/components/checkpoints/DemoLocationDialog';
+import { DEMO_COMPANY_ID } from '@/lib/demoCheckpoints';
+import { Button } from '@/components/ui/button';
 import PendingUnregisteredCheckpoints from '@/components/dashboard/PendingUnregisteredCheckpoints';
 import {
   ASSISTANT_MENUS,
+  assistantMenuItems,
   MANAGEMENT_HOME,
   USER_HOME,
   homeMenu,
@@ -207,6 +211,14 @@ export default function CommandCenter() {
   const ownerScoped = isPlatformOwner && !!selectedCompanyId;
   const activityCompanyId = selectedCompanyId ?? activeSite?.company_id ?? availableSites[0]?.company_id ?? null;
   const mode: AssistantMode = state.mode;
+  const canManageDemo = canManage && isPlatformOwner && activityCompanyId === DEMO_COMPANY_ID && mode === 'management';
+  // Conversation bodies retain mounted controls. Discard demo controls when scope changes.
+  useEffect(() => {
+    setMessages((rows) => rows.filter((row) => row.title !== 'DEMO CHECKPOINT MANAGEMENT' && !row.title?.startsWith('CHECKPOINTS - ')));
+    setState((current) => current.activeMenu === 'management_demo_checkpoints'
+      ? { ...current, activeMenu: 'management_checkpoints', history: [] } : current);
+  }, [activityCompanyId, selectedSiteId, canManageDemo]);
+
 
   const devices = useDevices(selectedSiteId ?? 'all');
   const alerts = useAlerts();
@@ -640,10 +652,11 @@ export default function CommandCenter() {
     setWorkspaceReturnMenu(null);
     setAutomaticAssistantLayout('compact');
     const node = menuNode(key);
+    if (key === 'management_demo_checkpoints' && !canManageDemo) return addAssistant('DEMO ACCESS REQUIRED', <p>Select MonitorMax in Management mode. Only platform owners can manage demonstration locations.</p>);
     if (key === 'user_patrol_status' || key === 'management_patrol_status') {
       return addAssistant(`PATROL STATUS TODAY - ${selectedSite}`, <PatrolStatusOverview site={selectedSite} rows={periodRows('today').sessions} node={node} loading={patrols.isLoading} />);
     }
-    addAssistant(node.title, <MenuView site={selectedSite} node={node} isPlatformOwner={isPlatformOwner} />);
+    addAssistant(node.title, <MenuView site={selectedSite} node={node} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} />);
   };
 
 
@@ -779,7 +792,11 @@ export default function CommandCenter() {
     if (action === 'incidents_open') return addAssistant('OPEN INCIDENTS - ' + selectedSite, <IncidentList rows={siteIncidents.filter((row: any) => !row.resolved)} />);
     if (action === 'incidents_high') return addAssistant('HIGH PRIORITY INCIDENTS - ' + selectedSite, <IncidentList rows={siteIncidents.filter((row: any) => ['high', 'critical'].includes(String(row.severity)))} />);
     if (action === 'incidents_resolved') return addAssistant('RESOLVED INCIDENTS - ' + selectedSite, <IncidentList rows={siteIncidents.filter((row: any) => row.resolved)} />);
-    if (action === 'checkpoints') return addAssistant('CHECKPOINTS - ' + selectedSite, <CheckpointList rows={siteCheckpoints} />);
+    if (action.startsWith('demo_')) {
+      if (!canManageDemo) return addAssistant('DEMO ACCESS REQUIRED', <p>Demonstration location management is restricted to MonitorMax platform owners.</p>);
+      return addAssistant('DEMO CHECKPOINT MANAGEMENT', <DemoCheckpointManagement siteId={selectedSiteId} siteName={selectedSite} initialHistory={action === 'demo_location_history'} />);
+    }
+    if (action === 'checkpoints') return addAssistant('CHECKPOINTS - ' + selectedSite, <div className='space-y-3'>{canManageDemo && <DemoCheckpointManagement siteId={selectedSiteId} siteName={selectedSite} />}<CheckpointList rows={siteCheckpoints} /></div>);
     if (action === 'pending_nfc') return addAssistant('PENDING UNREGISTERED CHECKPOINTS - ' + selectedSite, <PendingUnregisteredCheckpoints siteId={selectedSiteId ?? 'all'} />);
     if (action === 'patrol_status') return showMenu(state.mode === 'management' ? 'management_patrol_status' : 'user_patrol_status');
     if (action === 'completed_patrols') return addAssistant('COMPLETED PATROLS - ' + selectedSite, <PatrolSessionSummary rows={periodRows('today').sessions} group='completed' site={selectedSite} />);
@@ -890,7 +907,7 @@ export default function CommandCenter() {
       return;
     }
 
-    const result = resolveAssistantInput(state, text, { canManage, isPlatformOwner });
+    const result = resolveAssistantInput(state, text, { canManage, isPlatformOwner, canManageDemo });
     setState(result.state);    if (result.kind === 'menu') {
       if (result.state.mode !== state.mode) setInlinePanel(null);
       setWorkspaceReturnMenu(null);
@@ -900,7 +917,7 @@ export default function CommandCenter() {
       return addAssistant('MANAGEMENT ACCESS REQUIRED', <p>Your account ({role}) does not have permission for management actions.</p>);
     }
     if (result.kind === 'unknown') {
-      return addAssistant(menuNode(result.state.activeMenu).title, <div><p>I didn't understand that. Reply with a number from this menu.</p><MenuView site={selectedSite} node={menuNode(result.state.activeMenu)} isPlatformOwner={isPlatformOwner} /></div>);
+      return addAssistant(menuNode(result.state.activeMenu).title, <div><p>I didn't understand that. Reply with a number from this menu.</p><MenuView site={selectedSite} node={menuNode(result.state.activeMenu)} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /></div>);
     }
     return runAction(result.action);
   };
@@ -1049,7 +1066,7 @@ export default function CommandCenter() {
                   <p className='mt-2 text-center text-[10px] text-slate-500'>Reply with the number shown. Type back, menu or cancel.</p>
                 </form>
                 <div ref={conversationRef} onScroll={handleConversationScroll} className='mx-ai-body min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3'>
-                  <AssistantBubble title={homeNode.title}><MenuView site={selectedSite} node={homeNode} isPlatformOwner={isPlatformOwner} /></AssistantBubble>
+                  <AssistantBubble title={homeNode.title}><MenuView site={selectedSite} node={homeNode} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /></AssistantBubble>
                   <div className='grid gap-2 sm:grid-cols-2'>
                     {mode === 'management' || canManage ? <Shortcut onClick={switchMode} icon={mode === 'management' ? Bot : Lock} label={mode === 'management' ? 'User Assistant' : 'Management'} /> : null}
                     <Shortcut onClick={() => submit('checkpoint scan report')} icon={ScanLine} label='Checkpoint Report' />
@@ -1717,10 +1734,8 @@ function CheckpointTimeMatrix({ scans, checkpoints }: { scans: DashboardScan[]; 
   if (!names.length || !sessions.length) return <p>No checkpoint scans available for the matrix.</p>;
   return <div className='mt-2 overflow-x-auto'><table className='min-w-full text-left text-xs'><thead><tr><th className='border-b border-white/10 p-2 text-slate-400'>Time</th>{names.map((name) => <th key={name} className='border-b border-white/10 p-2 text-slate-400'>{name}</th>)}</tr></thead><tbody>{sessions.map((hour) => <tr key={hour}><td className='border-b border-white/10 p-2 font-mono text-emerald-300'>{hour}:00</td>{names.map((name) => { const hit = scans.find((scan) => checkpointName(scan) === name && (assistantTime(scan.scanned_at)?.startsWith(hour) ?? false)); return <td key={name} className='border-b border-white/10 p-2'>{hit ? `${assistantTime(hit.scanned_at)} - ${scanBucket(hit)}` : 'Missed'}</td>; })}</tr>)}</tbody></table></div>;
 }
-function MenuView({ site, node, isPlatformOwner = false }: { site: string; node: { key?: string; title: string; items: { label: string; action?: string }[] }; isPlatformOwner?: boolean }) {
-  const visibleItems = node.key ? reportMenuItems(node.key, isPlatformOwner) : [];
-  const sourceItems = visibleItems.length ? visibleItems : node.items;
-  const items = sourceItems.filter((item) => isPlatformOwner || !['register_company', 'view_companies'].includes(String(item.action)));
+function MenuView({ site, node, isPlatformOwner = false, canManageDemo = false }: { site: string; node: { key?: string; title: string; items: { label: string; action?: string }[] }; isPlatformOwner?: boolean; canManageDemo?: boolean }) {
+  const items = node.key ? assistantMenuItems(node.key, isPlatformOwner, canManageDemo) : node.items;
   return <div><p>Viewing: <b>{site}</b></p><p className='mt-2'>What would you like to do?</p><NumberList items={items.map((item) => item.label)} /><p className='mt-3 text-slate-300'>Reply with a number, or type your request.</p></div>;
 }
 function NumberList({ items }: { items: readonly string[] }) { return <ol className='mx-ai-number-list mt-3 space-y-1'>{items.map((item, index) => <li key={item + index}><span className='text-emerald-300'>{index + 1}.</span> {item}</li>)}</ol>; }
@@ -2414,6 +2429,63 @@ function Summary({ devices, alerts, incidents, patrols, scans }: { devices: any[
 function Attention({ devices, alerts, patrols }: { devices: any[]; alerts: any[]; patrols: AssistantPatrolRow[] }) { return <MetricGrid items={[['Open Alerts', alerts.filter((row: any) => !row.is_read).length], ['SOS Alerts', alerts.filter((row: any) => row.type === 'panic_button').length], ['Offline Devices', devices.filter((row) => row.status === 'offline').length], ['Missed Patrols', filterPatrols(patrols, 'missed').length]]} />; }
 function DeviceList({ devices, offlineOnly }: { devices: any[]; offlineOnly?: boolean }) { const rows = offlineOnly ? devices.filter((row) => row.status === 'offline') : devices; if (!rows.length) return <p>{offlineOnly ? 'All devices are online.' : 'No devices found for this site.'}</p>; return <div className='space-y-2'>{rows.slice(0, 10).map((device) => <div key={device.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'><b>{device.device_name ?? device.device_identifier ?? 'Device'}</b><p className='text-slate-400'>{device.device_identifier ? `${device.device_identifier} - ` : ''}{device.status ?? 'unknown'}</p></div>)}</div>; }
 function IncidentList({ rows }: { rows: any[] }) { if (!rows.length) return <p>No incidents match this view for the active site.</p>; return <div className='space-y-2'>{rows.slice(0, 8).map((incident) => <div key={incident.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'><b>{incident.title ?? incident.incident_type ?? 'Incident'}</b><p className='text-slate-400'>{incident.severity ?? 'normal'} - {incident.resolved ? 'Resolved' : 'Open'} - {assistantDate(incident.created_at) ?? ''}</p></div>)}</div>; }
+function DemoCheckpointManagement({ siteId, siteName, initialHistory = false }: { siteId: string | null; siteName: string; initialHistory?: boolean }) {
+  const { isPlatformOwner } = usePlatformAdmin();
+  const [showHistory, setShowHistory] = useState(initialHistory);
+  const [historyPage, setHistoryPage] = useState(0);
+  const catalog = useQuery({
+    queryKey: ['assistant_demo_checkpoints', DEMO_COMPANY_ID, siteId],
+    enabled: isPlatformOwner,
+    queryFn: async () => {
+      let query = supabase.from('checkpoints').select('id, name, location_lat, location_lng', { count: 'exact' }).eq('company_id', DEMO_COMPANY_ID);
+      if (siteId) query = query.eq('site_id', siteId);
+      const { data, error, count } = await query.order('sort_order').order('id').limit(200);
+      if (error) throw error;
+      if ((count ?? 0) > (data?.length ?? 0)) throw new Error('This view exceeds the relocation limit. Select a single site to continue.');
+      return data ?? [];
+    },
+  });
+  const history = useQuery({
+    queryKey: ['assistant_demo_location_history', DEMO_COMPANY_ID, siteId, historyPage],
+    enabled: isPlatformOwner && showHistory,
+    queryFn: async () => {
+      let query = supabase.from('checkpoint_audit_logs').select('id, checkpoint_id, created_at, previous_values, new_values, checkpoints(name)', { count: 'exact' })
+        .eq('company_id', DEMO_COMPANY_ID).eq('action', 'demo_location_updated');
+      if (siteId) query = query.eq('site_id', siteId);
+      const { data, error, count } = await query.order('created_at', { ascending: false }).order('id', { ascending: false }).range(historyPage * 20, historyPage * 20 + 19);
+      if (error) throw error;
+      return { rows: data ?? [], total: count ?? 0 };
+    },
+  });
+  if (!isPlatformOwner) return <p>Only platform owners can manage demonstration checkpoint locations.</p>;
+  const coordinateText = (value: unknown) => {
+    const coords = value as { location_lat?: number; location_lng?: number } | null;
+    return coords?.location_lat != null && coords?.location_lng != null ? `${coords.location_lat}, ${coords.location_lng}` : 'Not recorded';
+  };
+  return <section className='space-y-3 rounded-xl border border-cyan-400/30 bg-slate-950/70 p-3'>
+    <p className='font-bold text-cyan-200'>Demo Checkpoint Management</p>
+    <p className='text-xs text-slate-400'>MonitorMax · {siteName}</p>
+    <p className='text-xs text-slate-300'>Capture GPS on this phone or computer at the demonstration venue, then review and confirm. Registrations and past scans stay unchanged.</p>
+    {catalog.isLoading ? <p>Loading demonstration checkpoints...</p> : catalog.isError ? <p role='alert'>{catalog.error.message}</p> : <div className='flex flex-wrap gap-2'>
+      <DemoLocationDialog checkpoints={catalog.data ?? []} triggerLabel='Relocate all demo checkpoints' selectAllOnOpen />
+      <DemoLocationDialog checkpoints={catalog.data ?? []} triggerLabel='Update individual checkpoint location' />
+    </div>}
+    <Button variant='outline' onClick={() => setShowHistory((value) => !value)}>{showHistory ? 'Hide previous locations' : 'View previous locations'}</Button>
+    {showHistory && <div className='space-y-2'>
+      {history.isLoading ? <p>Loading previous locations...</p> : history.isError ? <p role='alert'>Previous locations could not be loaded: {history.error.message}</p> : !history.data?.rows.length ? <p>No previous location changes are visible for this site.</p> : history.data.rows.map((row) => <div key={row.id} className='rounded-lg border border-white/10 p-2 text-xs'>
+        <b>{row.checkpoints?.name ?? row.checkpoint_id ?? 'Checkpoint'}</b>
+        <p>{assistantDate(row.created_at)} · {assistantTime(row.created_at)}</p>
+        <p>Previous: {coordinateText(row.previous_values)}</p><p>New: {coordinateText(row.new_values)}</p>
+      </div>)}
+      <div className='flex items-center gap-2'>
+        <Button size='sm' variant='outline' disabled={historyPage === 0 || history.isFetching} onClick={() => setHistoryPage((page) => page - 1)}>Previous changes</Button>
+        <span className='text-xs'>Page {historyPage + 1}</span>
+        <Button size='sm' variant='outline' disabled={history.isFetching || (historyPage + 1) * 20 >= (history.data?.total ?? 0)} onClick={() => setHistoryPage((page) => page + 1)}>Next changes</Button>
+      </div>
+    </div>}
+  </section>;
+}
+
 function CheckpointList({ rows }: { rows: any[] }) { if (!rows.length) return <p>No checkpoints match this view for the active site.</p>; return <div className='space-y-2'>{rows.slice(0, 12).map((row) => <div key={row.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3'><b>{row.name}</b><p className='text-slate-400'>NFC: {row.nfc_tag_id ? 'Assigned' : 'Awaiting assignment'}</p></div>)}</div>; }
 
 function drilldownLateMinutes(row: AssistantPatrolRow): number | null {

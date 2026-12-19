@@ -2,7 +2,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.100.1";
 import { z } from "npm:zod@3";
 import { verifySecureDeviceRequest } from "../_shared/secure-device.ts";
-import { clampVolumePercent, commandStatusForPlayback, DEFAULT_MIN_VOLUME_PERCENT, isCompanyVoiceAudioPath, isVoiceMessageExpired, VOICE_AUDIO_BUCKET } from "../_shared/voice-messages.ts";
+import { clampVolumePercent, commandStatusForPlayback, DEFAULT_MIN_VOLUME_PERCENT, isCompanyVoiceAudioPath, isVoiceMessageExpired, isVoiceRetryDue, VOICE_AUDIO_BUCKET, VOICE_FETCH_BATCH } from "../_shared/voice-messages.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -16,6 +16,7 @@ const BodySchema = z.object({
   command_id: z.string().uuid().optional(),
   playback_status: z.enum(["played", "failed", "skipped", "retry"]).optional(),
   error: z.string().max(300).nullable().optional(),
+  retry_after_ms: z.number().min(0).max(3_600_000).optional(),
   device_auth: z.record(z.unknown()).nullable().optional(),
 });
 
@@ -74,7 +75,7 @@ serve(async (req) => {
         if (command.status === "failed") return json({ success: true, command_id: body.command_id, status: command.status });
         const { error: retryError } = await service
           .from("device_commands")
-          .update({ retry_count: Number(command.retry_count ?? 0) + 1, result: { ...(command.result ?? {}), playback_status: "retry", error: body.error ?? null, last_attempt_at: now } })
+          .update({ retry_count: Number(command.retry_count ?? 0) + 1, result: { ...(command.result ?? {}), playback_status: "retry", error: body.error ?? null, last_attempt_at: now, next_attempt_at: new Date(Date.parse(now) + (body.retry_after_ms ?? 0)).toISOString() } })
           .eq("id", body.command_id)
           .eq("device_id", device.id)
           .eq("company_id", device.company_id);
@@ -104,13 +105,13 @@ serve(async (req) => {
 
     const { data: commands, error: commandsError } = await service
       .from("device_commands")
-      .select("id, payload, issued_at, sent_at, status")
+      .select("id, payload, issued_at, sent_at, status, result")
       .eq("device_id", device.id)
       .eq("company_id", device.company_id)
       .eq("command_type", "voice_message")
       .in("status", ["pending", "sent"])
       .order("issued_at", { ascending: true })
-      .limit(5);
+      .limit(50);
     if (commandsError) throw commandsError;
 
     const nowMs = Date.parse(now);
@@ -118,7 +119,12 @@ serve(async (req) => {
     for (const command of (commands ?? []) as Array<Record<string, any>>) {
       const storagePath = String(command.payload?.storage_path ?? "");
       const problem = isVoiceMessageExpired(command.issued_at, nowMs) ? "expired" : !isCompanyVoiceAudioPath(storagePath, device.company_id) ? "invalid_audio_path" : null;
-      if (!problem) { rows.push(command); continue; }
+      if (!problem) {
+        // A message waiting for its next attempt must not hold back newer messages.
+        if (!isVoiceRetryDue(command.result?.next_attempt_at, nowMs) || rows.length >= VOICE_FETCH_BATCH) continue;
+        rows.push(command);
+        continue;
+      }
       await service.from("device_commands").update({ status: "failed", executed_at: now, result: { playback_status: "failed", error: problem } }).eq("id", command.id).eq("device_id", device.id).eq("company_id", device.company_id);
     }
     const { data: voiceSetting } = await service.from("company_voice_settings").select("min_playback_volume_percent").eq("company_id", device.company_id).maybeSingle();

@@ -78,7 +78,7 @@ describe('message queue', () => {
     let now = 1_000_000;
     const settled = await processVoiceCommands([command('a'), command('b')], { ack, play, now: () => now });
     expect(settled).toBe(1);
-    expect(ack).toHaveBeenCalledWith('a', 'retry', 'audio_download_timeout');
+    expect(ack).toHaveBeenCalledWith('a', 'retry', 'audio_download_timeout', 30_000);
     expect(ack).not.toHaveBeenCalledWith('a', 'failed', expect.anything());
     expect(ack).toHaveBeenCalledWith('b', 'played');
     expect(readAttempts().a).toEqual({ attempts: 1, nextAt: now + 30_000 });

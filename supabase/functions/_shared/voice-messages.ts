@@ -4,6 +4,7 @@
 export const DEFAULT_MIN_VOLUME_PERCENT = 70;
 export const VOICE_MESSAGE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export const VOICE_AUDIO_BUCKET = "incident-reports";
+export const VOICE_FETCH_BATCH = 5;
 
 export type VoiceSenderRole = "owner" | "admin" | "supervisor";
 export type VoiceSender = { role: VoiceSenderRole; allowedSiteIds: string[] };
@@ -74,6 +75,12 @@ export function isCompanyVoiceAudioPath(path: string, companyId: string) {
 export function isVoiceMessageExpired(issuedAt: string | null | undefined, nowMs: number, maxAgeMs = VOICE_MESSAGE_MAX_AGE_MS) {
   const issued = issuedAt ? Date.parse(issuedAt) : Number.NaN;
   return Number.isFinite(issued) && nowMs - issued > maxAgeMs;
+}
+
+/** A message the device asked to retry later is skipped until that time, so it never blocks newer ones. */
+export function isVoiceRetryDue(nextAttemptAt: unknown, nowMs: number) {
+  const next = typeof nextAttemptAt === "string" ? Date.parse(nextAttemptAt) : Number.NaN;
+  return !Number.isFinite(next) || next <= nowMs;
 }
 
 export type DevicePlaybackStatus = "played" | "failed" | "skipped" | "retry";

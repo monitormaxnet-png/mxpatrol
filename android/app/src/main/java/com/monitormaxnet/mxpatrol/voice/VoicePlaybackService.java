@@ -49,6 +49,7 @@ public class VoicePlaybackService extends Service implements AudioManager.OnAudi
     private static final long PREPARE_TIMEOUT_MS = 45_000L;
     private static final long PLAYBACK_GRACE_MS = 60_000L;
     private static final String AUDIO_HOST_SUFFIX = ".supabase.co";
+    private static final String PREF_BACKEND_HOST = "backend_host";
     private static final String AUDIO_PATH_PREFIX = "/storage/v1/object/sign/incident-reports/";
     private static final String COMMAND_ID_PATTERN = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 
@@ -92,14 +93,17 @@ public class VoicePlaybackService extends Service implements AudioManager.OnAudi
     }
 
     /** True for a signed https link to the control room audio store; anything else is refused. */
-    public static boolean isTrustedAudioUrl(String audioUrl) {
+    public static boolean isTrustedAudioUrl(Context context, String audioUrl) {
         if (audioUrl == null) return false;
+        String backendHost = context.getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_BACKEND_HOST, null);
+        if (backendHost == null) return false;
         try {
             Uri uri = Uri.parse(audioUrl);
             String host = uri.getHost();
             String path = uri.getPath();
             return "https".equalsIgnoreCase(uri.getScheme())
-                && host != null && host.toLowerCase().endsWith(AUDIO_HOST_SUFFIX)
+                && host != null && host.equalsIgnoreCase(backendHost)
+                && uri.getQueryParameter("token") != null && !uri.getQueryParameter("token").isEmpty()
                 && path != null && path.startsWith(AUDIO_PATH_PREFIX) && !path.contains("..")
                 && uri.getUserInfo() == null;
         } catch (Exception error) {
@@ -112,14 +116,20 @@ public class VoicePlaybackService extends Service implements AudioManager.OnAudi
     }
 
     /** Starts the persistent link. Must be called while the app is visible (Android 12+ rule). */
-    public static void startLink(Context context) {
+    public static void startLink(Context context, String backendHost) {
+        // The app's own backend is fixed the first time the link starts; audio from any other host is refused.
+        SharedPreferences preferences = context.getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (preferences.getString(PREF_BACKEND_HOST, null) == null && backendHost != null
+            && backendHost.toLowerCase().endsWith(AUDIO_HOST_SUFFIX) && backendHost.matches("[A-Za-z0-9.-]+")) {
+            preferences.edit().putString(PREF_BACKEND_HOST, backendHost.toLowerCase()).apply();
+        }
         if (instance != null) return;
         startWith(context, new Intent(context, VoicePlaybackService.class));
     }
 
     public static void enqueue(Context context, String audioUrl, String commandId, int minVolumePercent) {
         if (!isValidCommandId(commandId)) return;
-        if (!isTrustedAudioUrl(audioUrl)) {
+        if (!isTrustedAudioUrl(context, audioUrl)) {
             notifyResult(commandId, "failed", "untrusted_audio_url", false);
             return;
         }
@@ -234,7 +244,7 @@ public class VoicePlaybackService extends Service implements AudioManager.OnAudi
     }
 
     private void accept(Item item) {
-        if (!isValidCommandId(item.commandId) || !isTrustedAudioUrl(item.url)) {
+        if (!isValidCommandId(item.commandId) || !isTrustedAudioUrl(this, item.url)) {
             notifyResult(item.commandId, "failed", "untrusted_audio_url", false);
             return;
         }

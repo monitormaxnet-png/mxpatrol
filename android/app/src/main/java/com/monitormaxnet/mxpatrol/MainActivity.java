@@ -594,8 +594,8 @@ public class MainActivity extends BridgeActivity {
 
         /** Keeps the device listening for control room messages with the screen locked. */
         @JavascriptInterface
-        public void startVoiceLink() {
-            voiceHandler.post(() -> VoicePlaybackService.startLink(getApplicationContext()));
+        public void startVoiceLink(String backendHost) {
+            voiceHandler.post(() -> VoicePlaybackService.startLink(getApplicationContext(), backendHost));
         }
 
         /** Queues a control room message; the result arrives as a mxpatrolVoicePlaybackResult event. */

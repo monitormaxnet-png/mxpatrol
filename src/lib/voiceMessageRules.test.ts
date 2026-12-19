@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  clampVolumePercent, commandStatusForPlayback, isCompanyVoiceAudioPath, isVoiceMessageExpired,
+  clampVolumePercent, commandStatusForPlayback, isVoiceRetryDue, isCompanyVoiceAudioPath, isVoiceMessageExpired,
   resolveVoiceRecipients, resolveVoiceSender, VOICE_MESSAGE_MAX_AGE_MS,
 } from '../../supabase/functions/_shared/voice-messages';
 
@@ -68,6 +68,12 @@ describe('delivery rules', () => {
     expect(commandStatusForPlayback('played')).toBe('executed');
     expect(commandStatusForPlayback('retry')).toBe('sent');
     expect(commandStatusForPlayback('failed')).toBe('failed');
+  });
+  it('skips a message until its next attempt is due, so newer messages are not held back', () => {
+    const now = Date.parse('2026-12-19T12:00:00Z');
+    expect(isVoiceRetryDue(undefined, now)).toBe(true);
+    expect(isVoiceRetryDue('2026-12-19T12:05:00Z', now)).toBe(false);
+    expect(isVoiceRetryDue('2026-12-19T11:59:00Z', now)).toBe(true);
   });
   it('keeps the minimum volume between 0 and 100 and defaults to 70', () => {
     expect(clampVolumePercent(undefined)).toBe(70);

@@ -15,7 +15,7 @@ export type DeviceVoiceCommand = {
 export type PlaybackAck = 'played' | 'failed' | 'retry';
 type NativeVoiceBridge = {
   playVoiceMessage?: (audioUrl: string, commandId: string, minVolumePercent: number) => void;
-  startVoiceLink?: () => void;
+  startVoiceLink?: (backendHost: string) => void;
 };
 
 export const VOICE_PLAYBACK_RESULT_EVENT = 'mxpatrolVoicePlaybackResult';
@@ -83,7 +83,7 @@ function nativeBridge(): NativeVoiceBridge | undefined {
 
 /** Keeps the RG360 listening for control room messages while its screen is locked. */
 export function startNativeVoiceLink() {
-  try { nativeBridge()?.startVoiceLink?.(); } catch { /* older app build */ }
+  try { nativeBridge()?.startVoiceLink?.(new URL(String(import.meta.env.VITE_SUPABASE_URL)).host); } catch { /* older app build */ }
 }
 
 function playWithBrowserAudio(url: string) {
@@ -126,7 +126,7 @@ export function playVoiceCommand(command: DeviceVoiceCommand): Promise<void> {
 }
 
 export type VoiceQueueDeps = {
-  ack: (commandId: string, status: PlaybackAck, error?: string) => Promise<void>;
+  ack: (commandId: string, status: PlaybackAck, error?: string, retryAfterMs?: number) => Promise<void>;
   play?: (command: DeviceVoiceCommand) => Promise<void>;
   onReceived?: (command: DeviceVoiceCommand) => void;
   now?: () => number;
@@ -169,7 +169,7 @@ export async function processVoiceCommands(commands: DeviceVoiceCommand[], deps:
         try { await deps.ack(command.id, 'failed', reason); clearAttempts(); settled += 1; } catch { /* reported on a later poll */ }
       } else {
         writeAttempts({ ...readAttempts(), [command.id]: { attempts: count, nextAt: now() + retryDelayMs(count) } });
-        void deps.ack(command.id, 'retry', reason).catch(() => undefined);
+        void deps.ack(command.id, 'retry', reason, retryDelayMs(count)).catch(() => undefined);
       }
       continue;
     }

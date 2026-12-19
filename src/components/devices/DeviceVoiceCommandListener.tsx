@@ -19,8 +19,8 @@ export default function DeviceVoiceCommandListener() {
     const deviceInfo = getPatrolDeviceInfo();
     startNativeVoiceLink();
 
-    const ackCommand = async (commandId: string, playbackStatus: PlaybackAck, error?: string) => {
-      const payload = { action: 'ack', device_identifier: deviceInfo.deviceIdentifier, command_id: commandId, playback_status: playbackStatus, error: error ?? null };
+    const ackCommand = async (commandId: string, playbackStatus: PlaybackAck, error?: string, retryAfterMs?: number) => {
+      const payload = { action: 'ack', device_identifier: deviceInfo.deviceIdentifier, command_id: commandId, playback_status: playbackStatus, error: error ?? null, ...(retryAfterMs !== undefined ? { retry_after_ms: retryAfterMs } : {}) };
       const deviceAuth = await signSecureDevicePayload('voice_command_ack', deviceInfo.deviceIdentifier, payload);
       const { data, error: invokeError } = await supabase.functions.invoke('device-voice-commands', { body: { ...payload, device_auth: deviceAuth } });
       if (invokeError) throw invokeError;

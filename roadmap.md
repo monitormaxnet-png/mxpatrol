@@ -29,3 +29,10 @@
 - [x] Run targeted tests and a signed-in walkthrough as Terrence without saving.
 - [ ] Confirm a real save and a real GPS fix on the demonstration phone; needs the user at the device.
 - [ ] Phase 2 (RG360 voice playback, scan site/location flags) and publishing wait for user approval.
+
+# Dashboard-to-RG360 voice playback
+- [x] Native MediaPlayer playback on the media channel with a queue, locked-screen link, owner-set minimum volume, retries and played-only-on-completion acknowledgement.
+- [x] Selected devices reachable whatever site is on screen; site broadcast needs an explicit authorized site; supervisors limited to assigned sites.
+- [x] 26 targeted tests, signed-in dashboard panel check (voice service mocked) and a compiling debug APK.
+- [ ] Update the two live voice services, then test on the RG360 (locked screen, reconnection, relocation); waits for user approval and the physical device.
+- [ ] Sign a release APK with the company keystore; the keystore is not in the project.

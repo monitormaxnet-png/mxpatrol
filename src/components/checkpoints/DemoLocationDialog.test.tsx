@@ -81,3 +81,19 @@ describe("assistant demo relocation", () => {
     expect(screen.getByRole("button", { name: "Confirm new locations (2)" })).toBeEnabled();
   });
 });
+
+it("ignores a location fix that arrives after the dialog was closed and reopened", async () => {
+  let release: (value: { lat: number; lng: number; accuracy: number; source: "web" }) => void = () => undefined;
+  vi.mocked(getCurrentLocation).mockReturnValue(new Promise((resolve) => { release = resolve; }));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <DemoLocationDialog checkpoints={[{ id: "one", name: "Gate", location_lat: -24.65, location_lng: 25.98 }]} selectAllOnOpen />
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: "Update Demo Location" }));
+  fireEvent.click(screen.getByRole("button", { name: "Set selected to my current GPS" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update Demo Location" }));
+  release({ lat: -1, lng: 1, accuracy: 5, source: "web" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Set selected to my current GPS" })).toBeEnabled());
+  expect(screen.getByLabelText("Gate latitude")).toHaveValue(-24.65);
+  expect(screen.queryByRole("status")).toBeNull();
+});

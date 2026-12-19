@@ -45,6 +45,9 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
       setLastCapture(null);
       setSelected(new Set(selectAllOnOpen ? checkpoints.map((cp) => cp.id) : []));
       setCoords(Object.fromEntries(checkpoints.map((cp) => [cp.id, { lat: cp.location_lat?.toString() ?? "", lng: cp.location_lng?.toString() ?? "" }])));
+    } else {
+      gps.reset();
+      setGpsBusy(null);
     }
     setOpen(next);
   };
@@ -77,7 +80,7 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
     await Promise.all(["checkpoints", "assistant_owner_scoped_dashboard", "assistant_demo_checkpoints", "assistant_demo_location_history", "scanner-checkpoints"].map((key) =>
       queryClient.invalidateQueries({ queryKey: [key] })));
 
-    setOpen(false);
+    onOpenChange(false);
   };
 
   return (
@@ -124,7 +127,7 @@ export function DemoLocationDialog({ checkpoints, triggerLabel = "Update Demo Lo
             ))}
             {selected.size > 0 && draft.ok === false && <p className="text-xs text-amber-200">Every selected checkpoint needs a valid latitude and longitude before you can confirm.</p>}
             <div className="flex gap-2 border-t border-white/10 pt-3">
-              <Button variant="outline" className="flex-1" disabled={saving} onClick={() => setOpen(false)}>Cancel</Button>
+              <Button variant="outline" className="flex-1" disabled={saving} onClick={() => onOpenChange(false)}>Cancel</Button>
               <Button className="flex-1 bg-emerald-500 text-black hover:bg-emerald-400" disabled={saving || gpsBusy !== null || draft.ok === false} onClick={() => void confirm()}>
                 {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Confirm new locations ({selected.size})
               </Button>

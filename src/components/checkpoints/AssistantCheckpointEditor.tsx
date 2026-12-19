@@ -61,10 +61,10 @@ export function AssistantCheckpointEditor({ companyId, siteId, siteName, sites }
     });
 
   const openEdit = (cp: Row) => { setEditing(cp); setForm(checkpointToForm(cp)); setReplaceTag(false); gps.reset(); };
-  const closeEdit = () => { setEditing(null); setForm(null); };
+  const closeEdit = () => { setEditing(null); setForm(null); gps.reset(); };
   const patchForm = (patch: Partial<CheckpointEditForm>) => setForm((cur) => (cur ? { ...cur, ...patch } : cur));
 
-  const useMyGps = async () => {
+  const captureMyGps = async () => {
     const location = await gps.capture();
     if (location) patchForm({ location_lat: location.lat.toFixed(7), location_lng: location.lng.toFixed(7) });
   };
@@ -87,8 +87,9 @@ export function AssistantCheckpointEditor({ companyId, siteId, siteName, sites }
       const { data, error } = await supabase.from("checkpoints").update(draft.patch).eq("id", editing.id).eq("company_id", editing.company_id).select("id");
       if (error) throw error;
       if (!data?.length) { toast.error("You do not have permission to change this checkpoint"); return; }
-      await audit(editing, "updated", draft.previous, draft.patch);
-      toast.success("Checkpoint updated");
+      const { error: auditError } = await audit(editing, "updated", draft.previous, draft.patch);
+      if (auditError) toast.warning("Checkpoint updated, but the change record could not be written");
+      else toast.success("Checkpoint updated");
       closeEdit();
       await refresh();
     } catch (error) {
@@ -106,11 +107,16 @@ export function AssistantCheckpointEditor({ companyId, siteId, siteName, sites }
     setConfirmOff(null);
     setToggling(cp.id);
     const { data, error } = await supabase.from("checkpoints").update({ status: next }).eq("id", cp.id).eq("company_id", cp.company_id).select("id");
-    if (!error && data?.length) await audit(cp, next === "inactive" ? "deactivated" : "activated", { status: cp.status }, { status: next });
+    const changed = !error && !!data?.length;
+    const auditError = changed ? (await audit(cp, next === "inactive" ? "deactivated" : "activated", { status: cp.status }, { status: next })).error : null;
     setToggling(null);
     if (error) toast.error("Status could not be changed: " + error.message);
     else if (!data?.length) toast.error("You do not have permission to change this checkpoint");
-    else { toast.success(next === "inactive" ? "Checkpoint deactivated" : "Checkpoint activated"); await refresh(); }
+    else {
+      const done = next === "inactive" ? "Checkpoint deactivated" : "Checkpoint activated";
+      if (auditError) toast.warning(done + ", but the change record could not be written"); else toast.success(done);
+      await refresh();
+    }
   };
 
   if (!companyId) return <p>Select a company first.</p>;
@@ -163,9 +169,9 @@ export function AssistantCheckpointEditor({ companyId, siteId, siteName, sites }
           <div className="space-y-2 rounded-xl border border-white/10 bg-slate-950/70 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Label>Location</Label>
-              <Button size="sm" variant="outline" disabled={gps.busy || saving} onClick={() => void useMyGps()}>{gps.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />} Use my GPS</Button>
+              <Button size="sm" variant="outline" disabled={gps.busy || saving} onClick={() => void captureMyGps()}>{gps.busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <LocateFixed className="h-4 w-4" />} Use my GPS</Button>
             </div>
-            <GpsCaptureStatus state={gps.state} onRetry={() => void useMyGps()} />
+            <GpsCaptureStatus state={gps.state} onRetry={() => void captureMyGps()} />
             <div className="grid gap-2 sm:grid-cols-2">
               <Input type="number" step="any" aria-label="Latitude" placeholder="Latitude" value={form.location_lat} onChange={(e) => patchForm({ location_lat: e.target.value })} className="border-white/10 bg-black/40 font-mono text-xs" />
               <Input type="number" step="any" aria-label="Longitude" placeholder="Longitude" value={form.location_lng} onChange={(e) => patchForm({ location_lng: e.target.value })} className="border-white/10 bg-black/40 font-mono text-xs" />

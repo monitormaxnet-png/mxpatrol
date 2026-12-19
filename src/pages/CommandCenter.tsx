@@ -219,6 +219,11 @@ export default function CommandCenter() {
     setState((current) => current.activeMenu === 'management_demo_checkpoints'
       ? { ...current, activeMenu: 'management_checkpoints', history: [] } : current);
   }, [activityCompanyId, selectedSiteId, canManageDemo]);
+  // The checkpoint editor writes, so it leaves the conversation with management access.
+  useEffect(() => {
+    if (mode === 'management' && canManage) return;
+    setMessages((rows) => rows.some((row) => row.title?.startsWith('EDIT CHECKPOINT - ')) ? rows.filter((row) => !row.title?.startsWith('EDIT CHECKPOINT - ')) : rows);
+  }, [mode, canManage]);
 
 
   const devices = useDevices(selectedSiteId ?? 'all');

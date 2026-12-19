@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, LocateFixed, MapPin } from "lucide-react";
 import { toast } from "sonner";
@@ -25,6 +25,20 @@ export function DemoLocationDialog({ checkpoints }: { checkpoints: DemoCheckpoin
   const [coords, setCoords] = useState<Coords>({});
   const [gpsBusy, setGpsBusy] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // A dialog can open before the catalog arrives. Seed late rows without
+  // overwriting coordinates the owner has already edited or captured.
+  useEffect(() => {
+    if (!open) return;
+    setCoords((cur) => {
+      const missing = checkpoints.filter((cp) => !cur[cp.id]);
+      if (!missing.length) return cur;
+      return { ...cur, ...Object.fromEntries(missing.map((cp) => [cp.id, {
+        lat: cp.location_lat?.toString() ?? "",
+        lng: cp.location_lng?.toString() ?? "",
+      }])) };
+    });
+  }, [open, checkpoints]);
 
   const onOpenChange = (next: boolean) => {
     if (next) {

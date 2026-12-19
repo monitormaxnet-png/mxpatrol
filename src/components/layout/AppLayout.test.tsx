@@ -21,6 +21,7 @@ function renderAt(path: string) {
           <Route path="/assistant" element={<div>Assistant Page</div>} />
           <Route path="/bulk-registration" element={<div>Bulk Registration Page</div>} />
           <Route path="/guards" element={<div>Guards Page</div>} />
+          <Route path="/checkpoints" element={<div>Checkpoints Page</div>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -28,6 +29,12 @@ function renderAt(path: string) {
 }
 
 describe('primary workspace routing', () => {
+  it('opens checkpoint management without redirecting away from demo relocation', () => {
+    renderAt('/checkpoints');
+    expect(screen.getByText('Checkpoints Page')).toBeInTheDocument();
+    expect(screen.queryByText('Assistant Page')).not.toBeInTheDocument();
+  });
+
   it('opens bulk registration without the internal query flag or onboarding modal', () => {
     renderAt('/bulk-registration');
     expect(screen.getByText('Bulk Registration Page')).toBeInTheDocument();

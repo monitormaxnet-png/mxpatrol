@@ -21,7 +21,7 @@ const AppLayout = () => {
     setShowOnboarding(false);
   };
 
-  if (!aiFirstCommandCenter && !internalMaintenanceAccess) {
+  if (!aiFirstCommandCenter && !internalMaintenanceAccess && location.pathname !== '/checkpoints') {
     return <Navigate to='/assistant' replace />;
   }
 

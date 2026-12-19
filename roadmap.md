@@ -19,5 +19,6 @@
 
 # Assistant demo checkpoint management
 - [x] Integrate MonitorMax owner-only bulk/individual relocation and scoped previous-location history into the existing assistant.
-- [x] Run 47 targeted regressions and verify bulk/individual controls and history as Terrence without moving real checkpoints.
+- [x] Run 48 targeted regressions and verify bulk/individual controls and history as Terrence without moving real checkpoints.
+- [x] Correct reviewed history access for cross-company owners and refresh retained menu numbers against current company permissions.
 - [ ] Publish assistant changes only after explicit approval.

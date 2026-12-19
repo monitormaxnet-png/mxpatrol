@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   ASSISTANT_MENUS,
+  assistantMenuItems,
   MANAGEMENT_HOME,
   USER_HOME,
   resolveAssistantInput,
@@ -321,5 +322,18 @@ describe("MonitorMax demo management permissions", () => {
       expect(resolveAssistantInput(mgmtState(), text, { ...owner, canManageDemo: false })).toMatchObject({ kind: "denied" });
       expect(resolveAssistantInput(userState(), text, owner)).toMatchObject({ kind: "denied" });
     }
+  });
+});
+
+
+it("refreshes retained checkpoint menu numbering when demo eligibility changes", () => {
+  const checkpointMenu = "management_checkpoints";
+  expect(assistantMenuItems(checkpointMenu, true, true)[1]).toEqual({ label: "Demo Checkpoint Management", action: "menu:management_demo_checkpoints" });
+  const afterSwitch = assistantMenuItems(checkpointMenu, true, false);
+  expect(afterSwitch[1]).toEqual({ label: "Missed Checkpoints", action: "missed_checkpoints" });
+  afterSwitch.forEach((item, index) => {
+    const result = resolveAssistantInput(mgmtState(checkpointMenu), String(index + 1), { canManage: true, isPlatformOwner: true, canManageDemo: false });
+    if (item.action === "back") expect(result).toMatchObject({ kind: "menu", menuKey: MANAGEMENT_HOME });
+    else expect(result).toMatchObject({ kind: "action", action: item.action });
   });
 });

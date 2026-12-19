@@ -63,7 +63,7 @@ import { PATROL_PERFORMANCE_BUCKETS, todaysPatrolPerformance, type PatrolPerform
 const LiveMap = lazy(() => import('@/components/dashboard/LiveMap'));
 const BulkRegistration = lazy(() => import('./BulkRegistration'));
 
-type Message = { id: number; from: 'assistant' | 'user'; title?: string; body: ReactNode };
+type Message = { id: number; from: 'assistant' | 'user'; title?: string; menuKey?: string; body: ReactNode };
 type AdaptivePanelLayout = 'compact' | 'expanded';
 type AssistantPanelLayout = AdaptivePanelLayout;
 type MapPanelLayout = AdaptivePanelLayout;
@@ -532,7 +532,7 @@ export default function CommandCenter() {
     shouldAutoScrollRef.current = distanceFromBottom < 96;
   };
 
-  const addAssistant = (title: string, body: ReactNode) => setMessages((rows) => [...rows, { id: Date.now() + rows.length, from: 'assistant', title, body }]);
+  const addAssistant = (title: string, body: ReactNode, menuKey?: string) => setMessages((rows) => [...rows, { id: Date.now() + rows.length, from: 'assistant', title, body, menuKey }]);
   const addUser = (body: string) => setMessages((rows) => [...rows, { id: Date.now() + rows.length, from: 'user', body }]);
   const pulseMapResize = () => window.setTimeout(() => setMapResizeSignal((value) => value + 1), 80);
   const setMapPanelLayout = (layout: MapPanelLayout) => {
@@ -656,7 +656,7 @@ export default function CommandCenter() {
     if (key === 'user_patrol_status' || key === 'management_patrol_status') {
       return addAssistant(`PATROL STATUS TODAY - ${selectedSite}`, <PatrolStatusOverview site={selectedSite} rows={periodRows('today').sessions} node={node} loading={patrols.isLoading} />);
     }
-    addAssistant(node.title, <MenuView site={selectedSite} node={node} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} />);
+    addAssistant(node.title, <MenuView site={selectedSite} node={node} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} />, key);
   };
 
 
@@ -1073,7 +1073,7 @@ export default function CommandCenter() {
                     <Shortcut onClick={() => submit('patrol report')} icon={FileText} label='Patrol Report' />
                     <Shortcut onClick={() => { setInlinePanel(null); submit('menu'); }} icon={X} label='Close Panel' />
                   </div>
-                  {messages.map((message) => message.from === 'user' ? <UserBubble key={message.id}>{message.body}</UserBubble> : <AssistantBubble key={message.id} title={message.title ?? 'MX PATROL'}>{message.body}</AssistantBubble>)}
+                  {messages.map((message) => message.from === 'user' ? <UserBubble key={message.id}>{message.body}</UserBubble> : <AssistantBubble key={message.id} title={message.title ?? 'MX PATROL'}>{message.menuKey ? <MenuView site={selectedSite} node={menuNode(message.menuKey)} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /> : message.body}</AssistantBubble>)}
                   {pendingConfirm ? <div className='rounded-xl border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-100'><p className='font-bold'>{pendingConfirm.label}</p><div className='mt-2 flex gap-2'><button type='button' onClick={() => submit('confirm')} className='rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 font-semibold text-emerald-200'>Confirm</button><button type='button' onClick={() => submit('cancel')} className='rounded-lg border border-white/10 px-3 py-2 font-semibold text-slate-300'>Cancel</button></div></div> : null}
                   {inlinePanel ? <div className='rounded-xl border border-emerald-400/20'>{inlinePanel}</div> : null}
                   <div ref={messagesEndRef} aria-hidden='true' />

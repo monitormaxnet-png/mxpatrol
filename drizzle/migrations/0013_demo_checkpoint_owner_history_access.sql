@@ -1,0 +1,3 @@
+CREATE POLICY checkpoint_demo_history_owner_read ON public.checkpoint_audit_logs FOR SELECT TO authenticated USING (company_id = public.demo_company_id() AND action = 'demo_location_updated' AND EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = auth.uid() AND pa.role = 'owner'));
+CREATE INDEX IF NOT EXISTS checkpoint_audit_demo_history_company_idx ON public.checkpoint_audit_logs (company_id, created_at DESC, id DESC) WHERE action = 'demo_location_updated';
+CREATE INDEX IF NOT EXISTS checkpoint_audit_demo_history_site_idx ON public.checkpoint_audit_logs (company_id, site_id, created_at DESC, id DESC) WHERE action = 'demo_location_updated';

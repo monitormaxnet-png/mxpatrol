@@ -1,0 +1,1 @@
+ALTER POLICY checkpoint_demo_history_owner_read ON public.checkpoint_audit_logs USING (company_id = (SELECT public.demo_company_id()) AND action = 'demo_location_updated' AND EXISTS (SELECT 1 FROM public.platform_admins pa WHERE pa.user_id = (SELECT auth.uid()) AND pa.role = 'owner'));

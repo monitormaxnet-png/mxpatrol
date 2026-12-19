@@ -1220,6 +1220,36 @@ export type Database = {
         }
         Relationships: []
       }
+      company_voice_settings: {
+        Row: {
+          company_id: string
+          min_playback_volume_percent: number
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          min_playback_volume_percent?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          company_id?: string
+          min_playback_volume_percent?: number
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_voice_settings_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       compliance_scores: {
         Row: {
           company_id: string

@@ -1,6 +1,8 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.100.1";
+import { z } from "npm:zod@3";
 import { verifySecureDeviceRequest } from "../_shared/secure-device.ts";
+import { clampVolumePercent, commandStatusForPlayback, DEFAULT_MIN_VOLUME_PERCENT, isCompanyVoiceAudioPath, isVoiceMessageExpired, VOICE_AUDIO_BUCKET } from "../_shared/voice-messages.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -8,14 +10,14 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-type Body = {
-  action?: "fetch" | "ack";
-  device_identifier?: string;
-  command_id?: string;
-  playback_status?: "played" | "failed" | "skipped";
-  error?: string | null;
-  device_auth?: Record<string, unknown> | null;
-};
+const BodySchema = z.object({
+  action: z.enum(["fetch", "ack"]).optional(),
+  device_identifier: z.string().trim().min(1).max(256),
+  command_id: z.string().uuid().optional(),
+  playback_status: z.enum(["played", "failed", "skipped", "retry"]).optional(),
+  error: z.string().max(300).nullable().optional(),
+  device_auth: z.record(z.unknown()).nullable().optional(),
+});
 
 function json(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { ...corsHeaders, "Content-Type": "application/json" } });
@@ -30,9 +32,10 @@ serve(async (req) => {
   if (req.method !== "POST") return fail("Method not allowed", 405);
 
   try {
-    const body = await req.json().catch(() => ({})) as Body;
-    const deviceIdentifier = String(body.device_identifier || "").trim();
-    if (!deviceIdentifier) return fail("device_identifier is required", 400);
+    const parsed = BodySchema.safeParse(await req.json().catch(() => ({})));
+    if (!parsed.success) return fail("Invalid request", 400, parsed.error.flatten().fieldErrors);
+    const body = parsed.data;
+    const deviceIdentifier = body.device_identifier;
 
     const service = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
     const { data: device, error: deviceError } = await service
@@ -53,10 +56,10 @@ serve(async (req) => {
     if (body.action === "ack") {
       if (!body.command_id) return fail("command_id is required", 400);
       const playbackStatus = body.playback_status || "played";
-      const commandStatus = playbackStatus === "played" ? "executed" : "failed";
+      const commandStatus = commandStatusForPlayback(playbackStatus);
       const { data: command, error: commandError } = await service
         .from("device_commands")
-        .select("id, status, result")
+        .select("id, status, result, retry_count")
         .eq("id", body.command_id)
         .eq("device_id", device.id)
         .eq("company_id", device.company_id)
@@ -65,6 +68,19 @@ serve(async (req) => {
       if (commandError) throw commandError;
       if (!command) return fail("Voice command not found for this device", 404);
       if (command.status === "executed") return json({ success: true, idempotent: true, status: command.status });
+
+      if (playbackStatus === "retry") {
+        // The device will try again; the message stays undelivered until playback finishes.
+        if (command.status === "failed") return json({ success: true, command_id: body.command_id, status: command.status });
+        const { error: retryError } = await service
+          .from("device_commands")
+          .update({ retry_count: Number(command.retry_count ?? 0) + 1, result: { ...(command.result ?? {}), playback_status: "retry", error: body.error ?? null, last_attempt_at: now } })
+          .eq("id", body.command_id)
+          .eq("device_id", device.id)
+          .eq("company_id", device.company_id);
+        if (retryError) throw retryError;
+        return json({ success: true, command_id: body.command_id, status: commandStatus });
+      }
 
       const { error: updateError } = await service
         .from("device_commands")
@@ -97,18 +113,26 @@ serve(async (req) => {
       .limit(5);
     if (commandsError) throw commandsError;
 
-    const rows = commands ?? [];
+    const nowMs = Date.parse(now);
+    const rows: Array<Record<string, any>> = [];
+    for (const command of (commands ?? []) as Array<Record<string, any>>) {
+      const storagePath = String(command.payload?.storage_path ?? "");
+      const problem = isVoiceMessageExpired(command.issued_at, nowMs) ? "expired" : !isCompanyVoiceAudioPath(storagePath, device.company_id) ? "invalid_audio_path" : null;
+      if (!problem) { rows.push(command); continue; }
+      await service.from("device_commands").update({ status: "failed", executed_at: now, result: { playback_status: "failed", error: problem } }).eq("id", command.id).eq("device_id", device.id).eq("company_id", device.company_id);
+    }
+    const { data: voiceSetting } = await service.from("company_voice_settings").select("min_playback_volume_percent").eq("company_id", device.company_id).maybeSingle();
+    const minVolumePercent = clampVolumePercent(voiceSetting?.min_playback_volume_percent, DEFAULT_MIN_VOLUME_PERCENT);
     const pendingIds = rows.filter((row: Record<string, unknown>) => row.status === "pending").map((row: Record<string, unknown>) => row.id);
     if (pendingIds.length) {
       await service.from("device_commands").update({ status: "sent", sent_at: now }).in("id", pendingIds).eq("device_id", device.id).eq("company_id", device.company_id);
     }
 
     const voiceCommands = [];
-    for (const command of rows as Array<Record<string, any>>) {
+    for (const command of rows) {
       const payload = (command.payload ?? {}) as Record<string, any>;
       const storagePath = String(payload.storage_path ?? "");
-      if (!storagePath) continue;
-      const signed = await service.storage.from("incident-reports").createSignedUrl(storagePath, 15 * 60);
+      const signed = await service.storage.from(VOICE_AUDIO_BUCKET).createSignedUrl(storagePath, 15 * 60);
       if (signed.error || !signed.data?.signedUrl) {
         await service.from("device_commands").update({ status: "failed", executed_at: now, result: { error: signed.error?.message || "signed_url_failed" } }).eq("id", command.id).eq("device_id", device.id);
         continue;
@@ -123,10 +147,11 @@ serve(async (req) => {
         filename: payload.filename ?? "control-room-voice.webm",
         duration_ms: payload.duration_ms ?? null,
         sender_id: payload.sender_id ?? null,
+        min_volume_percent: minVolumePercent,
       });
     }
 
-    return json({ success: true, commands: voiceCommands, server_time: now });
+    return json({ success: true, commands: voiceCommands, min_volume_percent: minVolumePercent, server_time: now });
   } catch (error) {
     console.error("[device-voice-commands]", error);
     return fail((error as Error)?.message || "Device voice command request failed", 500);

@@ -51,6 +51,7 @@ import java.util.Arrays;
 
 import com.getcapacitor.BridgeActivity;
 import com.monitormaxnet.mxpatrol.secure.SecureDevicePlugin;
+import com.monitormaxnet.mxpatrol.voice.VoicePlaybackService;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -62,6 +63,9 @@ public class MainActivity extends BridgeActivity {
     private static final String INCIDENT_PHOTO_SCHEMA = "mxpatrol.incidentPhoto.v1";
     private static final String VOICE_RECORDING_EVENT = "mxpatrolVoiceRecording";
     private static final String VOICE_RECORDING_SCHEMA = "mxpatrol.voiceRecording.v1";
+    private static final String VOICE_PLAYBACK_EVENT = "mxpatrolVoicePlaybackResult";
+    private static final String VOICE_PLAYBACK_SCHEMA = "mxpatrol.voicePlayback.v1";
+    private static final String VOICE_POLL_EVENT = "mxpatrolVoicePoll";
     private static final String WEBVIEW_CACHE_CLEAR_KEY = "webview_cache_cleared_20260619_single_bundle";
     private static final String TAG = "MXHardwareKey";
     private static final int INCIDENT_PHOTO_PERMISSION_REQUEST = 5042;
@@ -101,7 +105,48 @@ public class MainActivity extends BridgeActivity {
             bridge.getWebView().clearCache(true);
             bridge.getWebView().addJavascriptInterface(new VoiceRecordingBridge(), "MxPatrolNative");
             voiceHandler.postDelayed(this::emitPendingVoiceRecordings, 5_000);
+            VoicePlaybackService.setListener(voicePlaybackListener);
         }
+    }
+
+    @Override
+    public void onDestroy() {
+        VoicePlaybackService.setListener(null);
+        super.onDestroy();
+    }
+
+    // Control room messages are played by VoicePlaybackService; results and poll ticks are passed to the web layer.
+    private final VoicePlaybackService.Listener voicePlaybackListener = new VoicePlaybackService.Listener() {
+        @Override
+        public void onPlaybackResult(String commandId, String status, String reason, boolean retryable) {
+            try {
+                JSONObject detail = new JSONObject();
+                detail.put("schema", VOICE_PLAYBACK_SCHEMA);
+                detail.put("commandId", commandId);
+                detail.put("status", status);
+                detail.put("retryable", retryable);
+                if (reason != null) detail.put("reason", reason);
+                dispatchWebEvent(VOICE_PLAYBACK_EVENT, detail.toString());
+            } catch (JSONException ignored) {
+                // All values are primitives, so serialization should not fail.
+            }
+        }
+
+        @Override
+        public void onPollTick() {
+            dispatchWebEvent(VOICE_POLL_EVENT, "{}");
+        }
+    };
+
+    private void dispatchWebEvent(String eventName, String detailJson) {
+        if (bridge == null || bridge.getWebView() == null) return;
+        bridge.getWebView().post(() -> {
+            if (bridge == null || bridge.getWebView() == null) return;
+            bridge.getWebView().evaluateJavascript(
+                "window.dispatchEvent(new CustomEvent('" + eventName + "', { detail: " + detailJson + " }))",
+                null
+            );
+        });
     }
 
     @Override
@@ -545,6 +590,18 @@ public class MainActivity extends BridgeActivity {
             if (nativeFile == null || !nativeFile.matches("mxpatrol-voice-[A-Za-z0-9-]+\\.m4a")) return;
             File file = new File(new File(getCacheDir(), "voice-recordings"), nativeFile);
             voiceHandler.post(() -> deleteVoiceRecordingFile(file));
+        }
+
+        /** Keeps the device listening for control room messages with the screen locked. */
+        @JavascriptInterface
+        public void startVoiceLink() {
+            voiceHandler.post(() -> VoicePlaybackService.startLink(getApplicationContext()));
+        }
+
+        /** Queues a control room message; the result arrives as a mxpatrolVoicePlaybackResult event. */
+        @JavascriptInterface
+        public void playVoiceMessage(String audioUrl, String commandId, int minVolumePercent) {
+            voiceHandler.post(() -> VoicePlaybackService.enqueue(getApplicationContext(), audioUrl, commandId, minVolumePercent));
         }
     }
 

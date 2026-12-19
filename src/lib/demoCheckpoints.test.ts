@@ -28,3 +28,10 @@ describe("demo checkpoint relocation", () => {
     });
   });
 });
+
+describe("official demo account", () => {
+  it("is the MonitorMax company", async () => {
+    const { DEMO_COMPANY_ID } = await import("./demoCheckpoints");
+    expect(DEMO_COMPANY_ID).toBe("2a25d555-2b56-43c0-9a06-d823f20a8f1c");
+  });
+});

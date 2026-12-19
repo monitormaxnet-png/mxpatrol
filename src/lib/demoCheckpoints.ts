@@ -1,4 +1,5 @@
-export const DEMO_COMPANY_ID = "a0000000-0000-0000-0000-000000000001";
+/** MonitorMax: the official demo account. Must match public.demo_company_id() in the database. */
+export const DEMO_COMPANY_ID = "2a25d555-2b56-43c0-9a06-d823f20a8f1c";
 
 export type DemoRelocationRow = { checkpoint_id: string; lat: string | number; lng: string | number };
 export type DemoRelocationUpdate = { checkpoint_id: string; lat: number; lng: number };

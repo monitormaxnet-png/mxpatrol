@@ -139,12 +139,13 @@ export function useAIInsights() {
   });
 }
 
-export function useRealtimeSubscriptions() {
+export function useRealtimeSubscriptions(selectedCompanyId?: string | null) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const userId = user?.id;
   const { data: companyId, isLoading: companyLoading, isError: companyError } = useCompanyId();
   const { isPlatformAdmin, isLoading: platformLoading } = usePlatformAdmin();
+  const watchedCompanyId = isPlatformAdmin && selectedCompanyId ? selectedCompanyId : companyId;
 
   useEffect(() => {
     if (!userId || companyLoading || platformLoading || companyError || (!companyId && !isPlatformAdmin)) return;
@@ -169,7 +170,7 @@ export function useRealtimeSubscriptions() {
 
     let channel = supabase.channel(`dashboard-realtime-${userId}`);
     for (const table of Object.keys(realtimeQueryKeys)) {
-      const filter = companyId ? { filter: `company_id=eq.${companyId}` } : {};
+      const filter = watchedCompanyId ? { filter: `company_id=eq.${watchedCompanyId}` } : {};
       channel = channel.on("postgres_changes", { event: "*", schema: "public", table, ...filter }, () => queue(realtimeQueryKeys[table]));
     }
     channel.subscribe((status) => {
@@ -188,6 +189,6 @@ export function useRealtimeSubscriptions() {
       document.removeEventListener("visibilitychange", refreshVisible);
       void supabase.removeChannel(channel);
     };
-  }, [companyError, companyId, companyLoading, isPlatformAdmin, platformLoading, queryClient, userId]);
+  }, [companyError, companyId, watchedCompanyId, companyLoading, isPlatformAdmin, platformLoading, queryClient, userId]);
 }
 

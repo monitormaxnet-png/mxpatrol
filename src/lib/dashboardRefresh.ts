@@ -1,7 +1,9 @@
 // Maps each realtime-watched table to the dashboard query keys it refreshes.
-// Mirrors the table set used before the presentation release; adds no new subscriptions.
+// Row events are wake-ups only; queries refetch with their existing access controls.
 export const realtimeQueryKeys: Record<string, string[]> = {
-  alerts: ["alerts"],
+  alerts: ["alerts", "assistant_owner_scoped_dashboard"],
+  incident_report_photos: ["dashboard_incident_photo_activity", "dashboard_recording_activity"],
+  data_log_submissions: ["assistant_data_log_submissions", "assistant_owner_scoped_dashboard"],
   scan_logs: [
     "scan_logs",
     "live_patrol_scans",
@@ -12,11 +14,12 @@ export const realtimeQueryKeys: Record<string, string[]> = {
     "dashboard_scan_count_today",
     "device_trails",
     "scan_map_events",
+    "assistant_owner_scoped_dashboard",
   ],
-  incidents: ["incidents"],
+  incidents: ["incidents", "assistant_owner_scoped_dashboard"],
   patrols: ["patrols"],
   guards: ["guards"],
-  devices: ["devices", "device_positions"],
+  devices: ["devices", "device_positions", "assistant_owner_scoped_dashboard"],
   pending_nfc_tags: ["pending_nfc_tags", "pending_nfc_tags_count", "pending_unregistered_checkpoints"],
   checkpoints: ["checkpoints"],
 };

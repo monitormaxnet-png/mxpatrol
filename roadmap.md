@@ -1,3 +1,9 @@
+# Control Room field events — credit-limited pass
+- [x] Restore automatic event refresh and reconnect recovery in the existing Control Room; datalogs use the existing 30s fallback because they are not realtime-published.
+- [x] Display private photo thumbnails, full-image viewing and captured metadata in the assistant; opened activity panels now update instead of retaining snapshots.
+- [x] Four targeted refresh tests and simulated signed-in photo/reconnect checks passed; no publishing, schema changes or APK rebuild.
+- [ ] Full per-event review, incident attachment and investigation actions are deferred: require a separately approved development budget.
+
 # RG360 offline NFC recognition
 - [x] Persist tenant-scoped verified checkpoints and distinguish offline recognition from pending server verification.
 - [x] Remove session-dependent offline replay lookups and prevent concurrent replay from losing newly queued scans.

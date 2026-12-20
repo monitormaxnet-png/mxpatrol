@@ -1,3 +1,10 @@
+# Dashboard period verification
+- [x] Correct the remaining stale SOS-label expectation; all 28 related tests pass.
+- [x] Verify Today, Yesterday, Last 7 days, This month, custom validation and URL restoration in the signed-in MonitorMax preview.
+- [x] Verify Botswana midnight rollover with the browser clock, without reload; pending evidence and unresolved SOS remain accessible.
+- [x] Save the completed work without publishing, database changes or APK work.
+- [ ] Location-mismatch flagging and period-aware typed patrol menus remain outside this targeted verification request.
+
 # Control Room field events — credit-limited pass
 - [x] Restore automatic event refresh and reconnect recovery in the existing Control Room; datalogs use the existing 30s fallback because they are not realtime-published.
 - [x] Display private photo thumbnails, full-image viewing and captured metadata in the assistant; opened activity panels now update instead of retaining snapshots.

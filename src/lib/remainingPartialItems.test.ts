@@ -96,7 +96,7 @@ describe("remaining partial item regressions", () => {
     const source = read("src/pages/CommandCenter.tsx");
     expect(source).toContain("function SosResolutionPanel");
     expect(source).toContain("<SosResolutionPanel alerts={withCarriedOver(siteAlerts, unresolvedSosAlerts)}");
-    expect(source).toContain("detail={sosAlertCount ? 'Action required' : 'All clear'}");
+    expect(source).toContain("detail={sosAlertCount ? `${sosAlertCount} unresolved` : 'All clear'}");
     expect(source).toContain("const handleAcknowledgeSos = (alert: DashboardAlert) =>");
     expect(source).toContain("onAcknowledge={handleAcknowledgeSos}");
     expect(source).toContain("onResolve={handleResolveSos}");

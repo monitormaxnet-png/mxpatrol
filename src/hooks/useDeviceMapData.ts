@@ -17,6 +17,8 @@ export interface DevicePosition {
   lng: number;
   accuracy: number | null;
   last_seen_at: string;
+  /** When this position was reported; null when only the last contact time is known. */
+  gps_at?: string | null;
 }
 
 export interface DeviceTrail {
@@ -172,6 +174,7 @@ async function fetchLatestScanPositions(companyId: string, siteId = "all"): Prom
       lng: scan.gps_lng!,
       accuracy: scan.gps_accuracy ?? null,
       last_seen_at: scan.scanned_at,
+      gps_at: scan.scanned_at,
     };
   }).filter((position) => siteId === 'all' || position.site_id === siteId);
 
@@ -236,6 +239,7 @@ async function fetchDevicePositions(companyId: string, siteId = "all"): Promise<
     lng: device.current_gps_lng,
     accuracy: device.current_gps_accuracy,
     last_seen_at: device.current_gps_at ?? device.last_seen_at,
+    gps_at: device.current_gps_at,
   }));
   if (positions.length === 0) {
     console.info("[Map] No current device GPS found; using latest scan GPS fallback", { companyId, siteId });
@@ -433,10 +437,12 @@ function useMapRealtimeConnected() {
   return useSyncExternalStore(subscribeMapRealtime, () => connectedMapChannels > 0);
 }
 
-export function useDevicePositions() {
+// `companyOverride` scopes the map to the company chosen on the dashboard; access is still decided by the database.
+export function useDevicePositions(companyOverride?: string | null) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const { data: companyId } = useCompanyId();
+  const { data: ownCompanyId } = useCompanyId();
+  const companyId = companyOverride ?? ownCompanyId;
 
   const realtimeConnected = useMapRealtimeConnected();
 
@@ -489,9 +495,10 @@ export function useDevicePositions() {
 
 // `live` is false while the map shows a historical replay, so the live layers
 // stop querying until the operator returns to the live view.
-export function useDeviceTrails(filters: DeviceMapFilters, live = true) {
+export function useDeviceTrails(filters: DeviceMapFilters, live = true, companyOverride?: string | null) {
   const { user } = useAuth();
-  const { data: companyId } = useCompanyId();
+  const { data: ownCompanyId } = useCompanyId();
+  const companyId = companyOverride ?? ownCompanyId;
   const realtimeConnected = useMapRealtimeConnected();
 
   return useQuery({
@@ -502,9 +509,10 @@ export function useDeviceTrails(filters: DeviceMapFilters, live = true) {
   });
 }
 
-export function useScanMapEvents(filters: DeviceMapFilters, live = true) {
+export function useScanMapEvents(filters: DeviceMapFilters, live = true, companyOverride?: string | null) {
   const { user } = useAuth();
-  const { data: companyId } = useCompanyId();
+  const { data: ownCompanyId } = useCompanyId();
+  const companyId = companyOverride ?? ownCompanyId;
   const realtimeConnected = useMapRealtimeConnected();
 
   return useQuery({

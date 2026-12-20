@@ -5,10 +5,12 @@ import type { MxPdfReportInput, MxPdfReportType } from './pdf.ts';
 export async function loadReportInput(client: any, options: {
   companyId: string; siteIds: string[]; companyName: string; siteName: string;
   type: MxPdfReportType; period: ReportPeriod; now?: Date; templateId?: string; checkpointId?: string;
+  // An explicit half-open range (from <= time < to) chosen on the dashboard; replaces the named period.
+  range?: { from: string; to: string; label: string };
 }): Promise<MxPdfReportInput> {
   const { companyId, siteIds, type } = options;
   if (!companyId || !siteIds.length) throw new Error('No authorized sites for this report');
-  const window = reportWindow(options.period, options.now);
+  const window = options.range ?? reportWindow(options.period, options.now);
   const paged = async (table: string, select: string, timestamp?: string, key = 'id', extra?: (q: any) => any, siteScoped = true) => {
     const all: any[] = [];
     for (let offset = 0; ; offset += 500) {

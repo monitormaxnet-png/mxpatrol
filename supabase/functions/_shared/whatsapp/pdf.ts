@@ -343,7 +343,11 @@ function lateDuration(row: any): string {
 function contentFor(input: MxPdfReportInput): { title: string; subtitle: string; html: string; totals: string } {
   const model = reportTableModel(input);
   return { title: model.title, subtitle: model.subtitle, totals: model.totals,
-    html: table([model.firstHeader, ...model.headers], model.rows.map(row => row.map(cell => escapeHtml(cell).replace(/\n/g, '<br>')))) };
+    // Checkpoint Scan cells without a scan stay blank on screen, exactly as in the PDF.
+    html: table([model.firstHeader, ...model.headers], model.rows.map(row => row.map(cell => {
+      const html = escapeHtml(cell).replace(/\n/g, '<br>');
+      return input.type === 'checkpoint_scan' && !html ? '&nbsp;' : html;
+    }))) };
 }
 
 function buildIncidentEvidenceHtml(input: MxPdfReportInput): string {

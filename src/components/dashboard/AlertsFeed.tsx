@@ -8,7 +8,7 @@ import { useRealtimeConnectionStatus } from "@/hooks/useRealtimeConnectionStatus
 import { format, formatDistanceToNow } from "date-fns";
 import { useQueryClient } from "@tanstack/react-query";
 import { acknowledgeSosAlert as acknowledgeSosOnServer, resolveSosAlert } from "@/lib/resolveSosAlert";
-import { sosLifecycleStatus } from "@/lib/sosStatus";
+import { newSirenAlerts, sosLifecycleStatus } from "@/lib/sosStatus";
 import { setFeedbackSoundEnabled } from "@/lib/feedbackSound";
 import { startSosSiren, stopSosSiren } from "@/lib/sosSirenManager";
 import { EmptyState, LiveStatusBadge, LoadingState } from "@/components/feedback/FeedbackPrimitives";
@@ -79,6 +79,7 @@ const AlertsFeed = () => {
   const [sosSoundPrompt, setSosSoundPrompt] = useState(false);
   const seenSosIdsRef = useRef<Set<string>>(new Set());
   const initialSosLoadRef = useRef(false);
+  const sosSessionStartRef = useRef(Date.now());
 
   useEffect(() => {
     if (latestAlertId) realtime.markUpdated();
@@ -119,13 +120,18 @@ const AlertsFeed = () => {
   }, []);
 
   useEffect(() => {
+    // Wait for the first load, so alerts that were already open are never mistaken for new ones.
+    if (isLoading) return;
     if (!initialSosLoadRef.current) {
       seenSosIdsRef.current = new Set(activeSosAlerts.map((alert: any) => alert.id));
       initialSosLoadRef.current = true;
       return;
     }
 
-    const newSosAlerts = activeSosAlerts.filter((alert: any) => !seenSosIdsRef.current.has(alert.id));
+    const unseenSosAlerts = activeSosAlerts.filter((alert: any) => !seenSosIdsRef.current.has(alert.id));
+    if (unseenSosAlerts.length === 0) return;
+    const newSosAlerts = newSirenAlerts(unseenSosAlerts as any[], seenSosIdsRef.current, sosSessionStartRef.current);
+    unseenSosAlerts.forEach((alert: any) => seenSosIdsRef.current.add(alert.id));
     if (newSosAlerts.length === 0) return;
 
     setAcknowledgedSosIds((current) => {
@@ -133,11 +139,10 @@ const AlertsFeed = () => {
       newSosAlerts.forEach((alert: any) => next.delete(alert.id));
       return next;
     });
-    newSosAlerts.forEach((alert: any) => seenSosIdsRef.current.add(alert.id));
 
     if (!sosSoundArmed) setSosSoundPrompt(true);
     startSosSiren();
-  }, [activeSosAlerts, sosSoundArmed]);
+  }, [activeSosAlerts, sosSoundArmed, isLoading]);
 
   useEffect(() => {
     if (unacknowledgedSosAlerts.length === 0) stopSosSiren();

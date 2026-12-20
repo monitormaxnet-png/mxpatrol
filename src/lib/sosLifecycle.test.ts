@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { normalizeResolutionNote, sosControlDenial, sosLifecycleStatus } from "../../supabase/functions/_shared/sos-lifecycle";
-import { sirenAlertIds, sosLifecycleStatus as browserStatus } from "./sosStatus";
+import { newSirenAlerts, sirenAlertIds, sosLifecycleStatus as browserStatus } from "./sosStatus";
 
 const read = (p: string) => readFileSync(p, "utf8");
 const companyA = "11111111-1111-1111-1111-111111111111";
@@ -23,6 +23,18 @@ describe("SOS lifecycle", () => {
       { id: "3", type: "panic_button", is_read: true },
       { id: "4", type: "anomaly" },
     ])).toEqual(["1"]);
+  });
+  it("only a new, unacknowledged SOS starts the siren", () => {
+    const opened = Date.parse("2026-12-20T08:00:00Z");
+    const alerts = [
+      { id: "old", type: "panic_button", created_at: "2026-11-10T10:02:01Z" },
+      { id: "seen", type: "panic_button", created_at: "2026-12-20T08:20:00Z" },
+      { id: "acked", type: "panic_button", created_at: "2026-12-20T08:25:00Z", acknowledged_at: "2026-12-20T08:26:00Z" },
+      { id: "voice", type: "anomaly", created_at: "2026-12-20T08:29:51Z" },
+      { id: "new", type: "panic_button", created_at: "2026-12-20T08:30:00Z" },
+    ];
+    expect(newSirenAlerts(alerts, new Set(["seen"]), opened).map((a) => a.id)).toEqual(["new"]);
+    expect(newSirenAlerts(alerts.filter((a) => a.id !== "new"), new Set(["seen"]), opened)).toEqual([]);
   });
   it("resolution notes are trimmed and capped", () => {
     expect(normalizeResolutionNote("  ok  ")).toBe("ok");

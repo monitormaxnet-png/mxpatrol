@@ -10,6 +10,10 @@ import "leaflet/dist/leaflet.css";
 import { useAlerts, useCheckpoints } from "@/hooks/useDashboardData";
 import { type ReplayRoutePoint, useDevicePositions, useDeviceTrails, useReplayDeviceIdentities, useReplayRoute, useScanMapEvents } from "@/hooks/useDeviceMapData";
 import { realtimeStatusLabel, useRealtimeConnectionStatus } from "@/hooks/useRealtimeConnectionStatus";
+import { GPS_FRESHNESS_LABEL, gpsFreshness } from "@/lib/gpsFreshness";
+
+// Stable empty lists: a new array on every render would re-run the map effects endlessly while data loads.
+const NO_ROWS: never[] = [];
 
 const TRAIL_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#ef4444", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316", "#06b6d4", "#84cc16"];
 
@@ -76,6 +80,8 @@ const extractMessageField = (message: string | null | undefined, label: string) 
 };
 
 const parseNumber = (value: unknown) => {
+  // A missing coordinate is not zero: Number(null) would place the marker at 0,0 in the Atlantic.
+  if (value == null || value === "") return null;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isFinite(number) ? number : null;
 };
@@ -123,6 +129,11 @@ type LiveMapProps = {
   autoFollowDevice?: boolean;
   resizeSignal?: number;
   fitSignal?: number;
+  /** Company and site chosen on the dashboard. When siteId is passed (null = all sites) it replaces the map's own site filter. */
+  companyId?: string | null;
+  siteId?: string | null;
+  /** Names of devices in scope that have never reported a position. */
+  unlocatedDevices?: string[];
 };
 
 const LiveMap = ({
@@ -135,6 +146,9 @@ const LiveMap = ({
   autoFollowDevice = false,
   resizeSignal = 0,
   fitSignal = 0,
+  companyId,
+  siteId,
+  unlocatedDevices = NO_ROWS,
 }: LiveMapProps) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showTrails, setShowTrails] = useState(true);
@@ -166,14 +180,20 @@ const LiveMap = ({
   const replayPointMarkersRef = useRef<L.Marker[]>([]);
   const hasFittedRef = useRef(false);
 
-  const filters = useMemo(() => ({ deviceIdentifier: selectedDeviceIdentifier, date, timeFrom, timeTo, siteId: selectedSiteId }), [selectedDeviceIdentifier, date, timeFrom, timeTo, selectedSiteId]);
+  const effectiveSiteId = siteId !== undefined ? siteId ?? "all" : selectedSiteId;
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const filters = useMemo(() => ({ deviceIdentifier: selectedDeviceIdentifier, date, timeFrom, timeTo, siteId: effectiveSiteId }), [selectedDeviceIdentifier, date, timeFrom, timeTo, effectiveSiteId]);
   const replayFilters = useMemo(() => ({ deviceIdentifier: replayDeviceIdentifier, startDate: replayStartDate, endDate: replayEndDate, sessionId: replaySessionId, siteId: replaySiteId }), [replayDeviceIdentifier, replayStartDate, replayEndDate, replaySessionId, replaySiteId]);
 
-  const { data: checkpoints = [], isLoading: checkpointsLoading, error: checkpointsError } = useCheckpoints();
-  const { data: alerts = [] } = useAlerts();
-  const { data: devicePositions = [], isLoading: positionsLoading, error: positionsError } = useDevicePositions();
-  const { data: deviceTrails = [], isLoading: trailsLoading, error: trailsError } = useDeviceTrails(filters, !replayMode);
-  const { data: scanEvents = [], isLoading: scansLoading, error: scansError } = useScanMapEvents(filters, !replayMode);
+  const { data: checkpoints = NO_ROWS, isLoading: checkpointsLoading, error: checkpointsError } = useCheckpoints(effectiveSiteId);
+  const { data: alerts = NO_ROWS } = useAlerts();
+  const { data: devicePositions = NO_ROWS, isLoading: positionsLoading, error: positionsError } = useDevicePositions(companyId);
+  const { data: deviceTrails = NO_ROWS, isLoading: trailsLoading, error: trailsError } = useDeviceTrails(filters, !replayMode, companyId);
+  const { data: scanEvents = NO_ROWS, isLoading: scansLoading, error: scansError } = useScanMapEvents(filters, !replayMode, companyId);
   const realtime = useRealtimeConnectionStatus("live-device-map");
   const { data: replayDeviceIdentities = [] } = useReplayDeviceIdentities();
   const { data: replayPoints = [], isLoading: replayLoading, error: replayError, refetch: refetchReplayRoute } = useReplayRoute(replayFilters, replayMode);
@@ -189,9 +209,12 @@ const LiveMap = ({
     return map;
   }, [scanEvents]);
 
-  const checkpointsWithCoords = useMemo(() => checkpoints.filter((cp) => cp.location_lat != null && cp.location_lng != null), [checkpoints]);
-  const sosAlerts = useMemo(() => (alerts as RawSosAlert[]).map((alert) => parseSosAlertMarker(alert)).filter((alert): alert is SosAlertMarker => Boolean(alert)).slice(0, 12), [alerts]);
-  const filteredDevicePositions = useMemo(() => devicePositions.filter((device) => (selectedSiteId === "all" || device.site_id === selectedSiteId) && (selectedDeviceIdentifier === "all" || device.device_identifier === selectedDeviceIdentifier)), [devicePositions, selectedDeviceIdentifier, selectedSiteId]);
+  const checkpointsWithCoords = useMemo(() => checkpoints.filter((cp) => cp.location_lat != null && cp.location_lng != null && (!companyId || cp.company_id === companyId)), [checkpoints, companyId]);
+  const sosAlerts = useMemo(() => (alerts as Array<RawSosAlert & { company_id?: string | null; site_id?: string | null }>)
+    .filter((alert) => (!companyId || alert.company_id === companyId) && (effectiveSiteId === "all" || alert.site_id === effectiveSiteId))
+    .map((alert) => parseSosAlertMarker(alert)).filter((alert): alert is SosAlertMarker => Boolean(alert)).slice(0, 12), [alerts, companyId, effectiveSiteId]);
+  const filteredDevicePositions = useMemo(() => devicePositions.filter((device) => (effectiveSiteId === "all" || device.site_id === effectiveSiteId) && (selectedDeviceIdentifier === "all" || device.device_identifier === selectedDeviceIdentifier)), [devicePositions, selectedDeviceIdentifier, effectiveSiteId]);
+  const lastKnownCount = useMemo(() => filteredDevicePositions.filter((device) => gpsFreshness(device.gps_at ?? device.last_seen_at, nowTick) !== "current").length, [filteredDevicePositions, nowTick]);
   const replaySessionOptions = useMemo(() => replayPoints.map((point) => ({ id: point.session_id, label: `${point.session_id.slice(0, 8)} - ${format(new Date(point.scanned_at), "MMM d HH:mm")}` })), [replayPoints]);
   const currentReplayPoint = replayPoints[replayIndex] ?? null;
   const liveHasData = checkpointsWithCoords.length > 0 || filteredDevicePositions.length > 0 || scanEvents.length > 0 || sosAlerts.length > 0;
@@ -230,7 +253,11 @@ const LiveMap = ({
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
     const map = L.map(mapContainerRef.current, { center: [0, 0], zoom: 2, scrollWheelZoom: true, zoomControl: true });
-    L.tileLayer("https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=" + encodeURIComponent(import.meta.env.VITE_CARTO_BASEMAP_KEY || ""), { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &amp; <a href="https://carto.com/">CARTO</a>' }).addTo(map);
+    // CARTO's dark tiles now need an API key and otherwise return an "API KEY REQUIRED" placeholder,
+    // so without a key the map uses OpenStreetMap tiles, darkened in CSS to keep the same look.
+    const cartoKey = import.meta.env.VITE_CARTO_BASEMAP_KEY;
+    if (cartoKey) L.tileLayer("https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png?key=" + encodeURIComponent(cartoKey), { attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &amp; <a href="https://carto.com/">CARTO</a>' }).addTo(map);
+    else L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, className: "mx-map-tiles-dark", attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }).addTo(map);
     mapRef.current = map;
     const deviceMarkers = deviceMarkersRef.current;
     return () => {
@@ -269,11 +296,21 @@ const LiveMap = ({
     checkpointMarkersRef.current = [];
     if (!showCheckpoints) return;
     const icon = checkpointIcon();
+    // Checkpoints registered at the same coordinates share one marker whose popup lists them all.
+    const byPosition = new Map<string, typeof checkpointsWithCoords>();
     checkpointsWithCoords.forEach((checkpoint) => {
-      const lastScan = lastScanByCheckpoint.get(checkpoint.id);
-      const marker = L.marker([checkpoint.location_lat!, checkpoint.location_lng!], { icon })
+      const key = `${checkpoint.location_lat!.toFixed(6)},${checkpoint.location_lng!.toFixed(6)}`;
+      byPosition.set(key, [...(byPosition.get(key) ?? []), checkpoint]);
+    });
+    byPosition.forEach((group) => {
+      const first = group[0];
+      const rows = group.map((checkpoint) => {
+        const lastScan = lastScanByCheckpoint.get(checkpoint.id);
+        return `<strong>${checkpoint.name}</strong><br/>Tag UID: ${checkpoint.nfc_tag_id || "Not assigned"}<br/>Last scan: ${lastScan ? new Date(lastScan).toLocaleString() : "No scans in this view"}`;
+      }).join('<hr style="margin:4px 0;opacity:.3"/>');
+      const marker = L.marker([first.location_lat!, first.location_lng!], { icon })
         .addTo(map)
-        .bindPopup(`<div class="text-xs"><strong>${checkpoint.name}</strong><br/>Tag UID: ${checkpoint.nfc_tag_id}<br/>GPS: ${checkpoint.location_lat?.toFixed(6)}, ${checkpoint.location_lng?.toFixed(6)}<br/>Last scan: ${lastScan ? new Date(lastScan).toLocaleString() : "No scans yet"}</div>`);
+        .bindPopup(`<div class="text-xs">${group.length > 1 ? `<em>${group.length} checkpoints at this location</em><br/>` : ""}${rows}<br/>GPS: ${first.location_lat?.toFixed(6)}, ${first.location_lng?.toFixed(6)}</div>`, { maxHeight: 220 });
       checkpointMarkersRef.current.push(marker);
     });
   }, [checkpointsWithCoords, lastScanByCheckpoint, showCheckpoints]);
@@ -294,18 +331,20 @@ const LiveMap = ({
       }
     });
     filteredDevicePositions.forEach((device) => {
-      const popup = `<div class="text-xs"><strong>${device.device_name || "Patrol Device"}</strong><br/>Device ID: ${device.device_identifier}<br/>Last seen: ${new Date(device.last_seen_at).toLocaleString()}<br/>GPS: ${device.lat.toFixed(6)}, ${device.lng.toFixed(6)}<br/>Accuracy: ${device.accuracy ?? "n/a"}m<br/>Battery: ${device.battery_level != null ? `${device.battery_level}%` : "Battery pending"}<br/>Status: ${device.status}</div>`;
+      const freshness = gpsFreshness(device.gps_at ?? device.last_seen_at, nowTick);
+      const popup = `<div class="text-xs"><strong>${device.device_name || "Patrol Device"}</strong><br/>Device ID: ${device.device_identifier}<br/><strong>${GPS_FRESHNESS_LABEL[freshness]}</strong><br/>Position reported: ${new Date(device.last_seen_at).toLocaleString()}<br/>GPS: ${device.lat.toFixed(6)}, ${device.lng.toFixed(6)}<br/>Accuracy: ${device.accuracy ?? "n/a"}m<br/>Battery: ${device.battery_level != null ? `${device.battery_level}%` : "Battery pending"}<br/>Status: ${device.status}</div>`;
       const existing = deviceMarkersRef.current.get(device.device_identifier);
       if (existing) {
         existing.setLatLng([device.lat, device.lng]);
         existing.setIcon(deviceIcon(device.status));
+        existing.setOpacity(freshness === "current" ? 1 : 0.55);
         existing.setPopupContent(popup);
       } else {
-        const marker = L.marker([device.lat, device.lng], { icon: deviceIcon(device.status) }).addTo(map).bindPopup(popup);
+        const marker = L.marker([device.lat, device.lng], { icon: deviceIcon(device.status), opacity: freshness === "current" ? 1 : 0.55 }).addTo(map).bindPopup(popup);
         deviceMarkersRef.current.set(device.device_identifier, marker);
       }
     });
-  }, [filteredDevicePositions, replayMode, showDevices]);
+  }, [filteredDevicePositions, replayMode, showDevices, nowTick]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -408,6 +447,13 @@ const LiveMap = ({
   }, [clearLiveLayers, clearReplayLayers, replayMode]);
 
   useEffect(() => {
+    hasFittedRef.current = false;
+  }, [companyId, effectiveSiteId]);
+
+  const fitBoundsRef = useRef(fitBounds);
+  fitBoundsRef.current = fitBounds;
+
+  useEffect(() => {
     if (!hasFittedRef.current && hasData) {
       fitBounds();
       hasFittedRef.current = true;
@@ -425,7 +471,8 @@ const LiveMap = ({
     const map = mapRef.current;
     if (!map) return;
     map.invalidateSize();
-    const timer = setTimeout(() => map.invalidateSize(), 250);
+    // After the panel is expanded or collapsed, bring every marker back into view.
+    const timer = setTimeout(() => { map.invalidateSize(); if (resizeSignal > 0) fitBoundsRef.current(); }, 250);
     return () => clearTimeout(timer);
   }, [resizeSignal]);
 
@@ -629,6 +676,8 @@ const LiveMap = ({
               {!replayMode && (
                 <>
                   <div className="flex items-center gap-1.5"><div className="h-2.5 w-2.5 rounded-full bg-success" /><span className="text-[10px] text-muted-foreground">Devices ({filteredDevicePositions.length})</span></div>
+                  {lastKnownCount > 0 && <div className="flex items-center gap-1.5"><div className="h-2.5 w-2.5 rounded-full bg-success/50" /><span className="text-[10px] text-muted-foreground">Last known ({lastKnownCount})</span></div>}
+                  {unlocatedDevices.length > 0 && <div className="flex items-center gap-1.5" title={unlocatedDevices.join(", ")}><div className="h-2.5 w-2.5 rounded-full border border-muted-foreground" /><span className="text-[10px] text-muted-foreground">No GPS ({unlocatedDevices.length})</span></div>}
                   <div className="flex items-center gap-1.5"><ScanLine className="h-3 w-3 text-sky-400" /><span className="text-[10px] text-muted-foreground">Scans ({scanEvents.length})</span></div>
                   {sosAlerts.length > 0 && <div className="flex items-center gap-1.5"><ShieldAlert className="h-3 w-3 text-destructive" /><span className="text-[10px] text-destructive">SOS ({sosAlerts.length})</span></div>}
                   {showTrails && deviceTrails.length > 0 && <div className="flex items-center gap-1.5"><div className="h-0.5 w-4 rounded" style={{ borderTop: "2px dashed #3b82f6" }} /><span className="text-[10px] text-muted-foreground">Routes ({deviceTrails.length})</span></div>}

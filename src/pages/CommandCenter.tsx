@@ -65,7 +65,8 @@ import { startSosSiren, stopSosSiren } from '@/lib/sosSirenManager';
 
 import { PATROL_PERFORMANCE_BUCKETS, patrolPerformanceInRange, type PatrolPerformanceBucket } from '@/lib/patrolPerformance';
 import { DASHBOARD_PERIOD_OPTIONS, formatOperationalInput, operationalDayStart, parseOperationalDateTime, resolveDashboardPeriod, withCarriedOver, withinPeriod, type DashboardPeriod } from '@/lib/dashboardPeriod';
-import { sosLifecycleStatus } from '@/lib/sosStatus';
+import { newSirenAlerts, sosLifecycleStatus } from '@/lib/sosStatus';
+import { useCompanyId } from '@/hooks/usePatrolScanData';
 import { useOperationalDay } from '@/hooks/useOperationalDay';
 const LiveMap = lazy(() => import('@/components/dashboard/LiveMap'));
 const BulkRegistration = lazy(() => import('./BulkRegistration'));
@@ -212,6 +213,7 @@ export default function CommandCenter() {
   const [sosSoundPrompt, setSosSoundPrompt] = useState(false);
   const seenSosIdsRef = useRef<Set<string>>(new Set());
   const sosInitialLoadRef = useRef(false);
+  const sosSessionStartRef = useRef(Date.now());
   const conversationRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const shouldAutoScrollRef = useRef(true);
@@ -255,6 +257,14 @@ export default function CommandCenter() {
   const activeSite = allSitesSelected ? null : availableSites.find((site) => site.id === state.activeSiteId) ?? availableSites[0] ?? null;
   const selectedSiteId = allSitesSelected ? null : activeSite?.id ?? null;
   const selectedSite = allSitesSelected ? 'All Sites' : activeSite?.name ?? 'No site assigned';
+  // A platform owner starts on their own company, so sites, reports and the map are scoped without an extra step.
+  const { data: ownCompanyId } = useCompanyId();
+  const defaultedCompanyRef = useRef(false);
+  useEffect(() => {
+    if (defaultedCompanyRef.current || !isPlatformOwner || selectedCompanyId || !ownCompanyId) return;
+    defaultedCompanyRef.current = true;
+    setSelectedCompanyId(ownCompanyId);
+  }, [isPlatformOwner, selectedCompanyId, ownCompanyId]);
   const ownerScoped = isPlatformOwner && !!selectedCompanyId;
   const activityCompanyId = selectedCompanyId ?? activeSite?.company_id ?? availableSites[0]?.company_id ?? null;
   useRealtimeSubscriptions(activityCompanyId);
@@ -635,24 +645,30 @@ export default function CommandCenter() {
     };
   }, [sosSoundArmed]);
 
+  const sosAlertsLoaded = ownerScoped ? ownerScopedData.isSuccess : alerts.isSuccess;
   useEffect(() => {
+    // Wait for the first load, so alerts that were already open are never mistaken for new ones.
+    if (!sosAlertsLoaded) return;
     const activeIds = activeSosAlerts.map((alert) => alert.id);
     if (!sosInitialLoadRef.current) {
       seenSosIdsRef.current = new Set(activeIds);
       sosInitialLoadRef.current = true;
       return;
     }
-    const nextNew = activeSosAlerts.filter((alert) => !seenSosIdsRef.current.has(alert.id));
+    const unseen = activeSosAlerts.filter((alert) => !seenSosIdsRef.current.has(alert.id));
+    if (!unseen.length) return;
+    // Only a genuinely new, unacknowledged SOS sounds; voice messages, refreshes and filter changes cannot.
+    const nextNew = newSirenAlerts(unseen, seenSosIdsRef.current, sosSessionStartRef.current);
+    for (const alert of unseen) seenSosIdsRef.current.add(alert.id);
     if (!nextNew.length) return;
     setAcknowledgedSosIds((prev) => {
       const next = new Set(prev);
       for (const alert of nextNew) next.delete(alert.id);
       return next;
     });
-    for (const alert of nextNew) seenSosIdsRef.current.add(alert.id);
     if (!sosSoundArmed) setSosSoundPrompt(true);
     startSosSiren();
-  }, [activeSosAlerts, sosSoundArmed]);
+  }, [activeSosAlerts, sosSoundArmed, sosAlertsLoaded]);
 
   useEffect(() => {
     if (!unacknowledgedSosAlerts.length) stopSosSiren();
@@ -966,14 +982,16 @@ export default function CommandCenter() {
     if (action.startsWith('attendance_')) return addAssistant('AI FACIAL ATTENDANCE - ' + selectedSite, <AttendanceFoundationPanel action={action} site={selectedSite} siteId={selectedSiteId} companyId={activityCompanyId} />);
     if (action === 'routes' || action === 'schedules') return addAssistant(action === 'routes' ? 'PATROL ROUTES' : 'PATROL SCHEDULES', <ConfigList kind={action} siteId={selectedSiteId} />);
     if (action.startsWith('report:')) {
-      const period = action.slice(7) as keyof typeof PERIODS;
-      if (PERIODS[period]) return runReportPeriod(period);
+      const periodKey = action.slice(7) as keyof typeof PERIODS;
+      if (PERIODS[periodKey]) return runReportPeriod(periodKey);
       if (action.startsWith('report:device_security:') && !isPlatformOwner) return addAssistant('OWNER ACCESS REQUIRED', <p>Only MX Patrol platform owners can access Device Security Reports.</p>);
       const reportType = reportTypeFromAction(action);
       if (!reportType) return addAssistant('REPORT UNAVAILABLE', <p>This report has been retired. Choose one of the six PDF reports from Reports.</p>);
-      if (!activityCompanyId) return addAssistant('REPORT UNAVAILABLE', <p>Company access unavailable.</p>);
+      if (!activityCompanyId) return addAssistant('REPORT UNAVAILABLE', <p>No company is selected. Choose a company first, then request the report again.</p>);
+      // The report covers the period chosen on the dashboard, never beyond the present moment.
+      const reportRange = viewingToday ? undefined : { from: period.fromIso, to: new Date(Math.max(period.fromMs, Math.min(period.toMs, Date.now()))).toISOString(), label: period.label.replace(/\u2013/g, '-') };
       void loadBrowserReportInput({ companyId: activityCompanyId, siteId: selectedSiteId, type: reportType,
-        companyName: selectedCompanyName, siteName: selectedSite, period: 'today' })
+        companyName: selectedCompanyName, siteName: selectedSite, period: 'today', range: reportRange })
         .then(reportInput => addAssistant('REPORT GENERATED', <InlineReportPreview title={reportTitle(action)} input={reportInput} onBack={() => showMenu(mode === 'management' ? 'management_reports' : 'user_reports')} />))
         .catch(error => addAssistant('REPORT UNAVAILABLE', <p>{error instanceof Error ? error.message : 'Report generation failed.'}</p>));
       return;
@@ -1308,7 +1326,7 @@ export default function CommandCenter() {
                   </div>
                   <div className='mx-compact-live-map mx-live-map-frame mt-3'>
                     <Suspense fallback={<div className='flex h-full items-center justify-center text-xs text-slate-500'>Loading live map...</div>}>
-                      <LiveMap operationsMode showCheckpoints showDevices showRoutes showScans showSos resizeSignal={mapResizeSignal} />
+                      <LiveMap operationsMode showCheckpoints showDevices showRoutes showScans showSos resizeSignal={mapResizeSignal} companyId={activityCompanyId} siteId={selectedSiteId} unlocatedDevices={siteDevices.filter((device: any) => device.current_gps_lat == null || device.current_gps_lng == null).map((device: any) => device.device_name || device.device_identifier)} />
                     </Suspense>
                   </div>
                 </div>

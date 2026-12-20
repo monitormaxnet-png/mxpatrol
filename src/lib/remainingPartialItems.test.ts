@@ -95,7 +95,7 @@ describe("remaining partial item regressions", () => {
   it("exposes SOS resolution and WhatsApp management in Command Center UI", () => {
     const source = read("src/pages/CommandCenter.tsx");
     expect(source).toContain("function SosResolutionPanel");
-    expect(source).toContain("<SosResolutionPanel alerts={siteAlerts}");
+    expect(source).toContain("<SosResolutionPanel alerts={withCarriedOver(siteAlerts, unresolvedSosAlerts)}");
     expect(source).toContain("detail={sosAlertCount ? 'Action required' : 'All clear'}");
     expect(source).toContain("const handleAcknowledgeSos = (alert: DashboardAlert) =>");
     expect(source).toContain("onAcknowledge={handleAcknowledgeSos}");
@@ -157,8 +157,8 @@ describe("remaining partial item regressions", () => {
     expect(source).toContain("const activityUnseen = (activityType: ActivityType) =>");
     expect(source).toContain("isNewerThanAck(activityLatest[activityType], ackMap.get(activityType))");
     // Photos and recordings stay flagged until each one is reviewed or attached.
-    expect(source).toContain("pendingEvidenceCount(todayIncidentPhotos, todayDecisions)");
-    expect(source).toContain("pendingEvidenceCount(todayRecordings, todayDecisions)");
+    expect(source).toContain("pendingEvidenceCount(panelPhotos, periodDecisions)");
+    expect(source).toContain("pendingEvidenceCount(panelRecordings, periodDecisions)");
     expect(source).toContain("acknowledgeActivity(activityType)");
   });
 

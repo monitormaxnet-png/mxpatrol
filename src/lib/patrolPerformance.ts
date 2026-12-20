@@ -24,13 +24,12 @@ export function operationalDay(value: string | number | Date, timeZone = OPERATI
 
 export type PatrolPerformanceRow = { id: string; status: string | null; scheduled_start: string | null };
 
-export function todaysPatrolPerformance<T extends PatrolPerformanceRow>(rows: T[], now: Date = new Date()) {
-  const today = operationalDay(now);
+function groupPerformance<T extends PatrolPerformanceRow>(rows: T[], inScope: (scheduledStart: string) => boolean) {
   const seen = new Set<string>();
   const groups: Record<PatrolPerformanceBucket, T[]> = { completed: [], late: [], incomplete: [], missed: [] };
   for (const row of rows) {
     if (!row?.id || seen.has(row.id) || !row.scheduled_start) continue;
-    if (operationalDay(row.scheduled_start) !== today) continue;
+    if (!inScope(row.scheduled_start)) continue;
     const bucket = patrolPerformanceBucket(row.status);
     if (!bucket) continue;
     seen.add(row.id);
@@ -43,4 +42,17 @@ export function todaysPatrolPerformance<T extends PatrolPerformanceRow>(rows: T[
     missed: groups.missed.length,
   };
   return { groups, counts, total: counts.completed + counts.late + counts.incomplete + counts.missed };
+}
+
+export function todaysPatrolPerformance<T extends PatrolPerformanceRow>(rows: T[], now: Date = new Date()) {
+  const today = operationalDay(now);
+  return groupPerformance(rows, (scheduledStart) => operationalDay(scheduledStart) === today);
+}
+
+/** The same one-bucket counters for sessions scheduled inside a period (fromMs inclusive, toMs exclusive). */
+export function patrolPerformanceInRange<T extends PatrolPerformanceRow>(rows: T[], fromMs: number, toMs: number) {
+  return groupPerformance(rows, (scheduledStart) => {
+    const value = new Date(scheduledStart).getTime();
+    return value >= fromMs && value < toMs;
+  });
 }

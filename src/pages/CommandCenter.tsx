@@ -1,7 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { Activity, AlertTriangle, ArrowLeft, ArrowRight, Bell, Bot, Camera, CheckCircle2, ChevronDown, Clock3, Cpu, FileText, Loader2, Lock, MapPin, Maximize2, Mic, Minimize2, Pause, Play, Route, Send, ScanLine, Shield, ShieldAlert, ShieldCheck, Smartphone, Users, X } from 'lucide-react';
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Activity, AlertTriangle, ArrowLeft, ArrowRight, Bell, Bot, CalendarDays, Camera, CheckCircle2, ChevronDown, Clock3, Cpu, FileText, Loader2, Lock, MapPin, Maximize2, Mic, Minimize2, Pause, Play, Route, Send, ScanLine, Shield, ShieldAlert, ShieldCheck, Smartphone, Users, X } from 'lucide-react';
 import { TTechMxPatrolLogo } from '@/components/branding/TTechMxPatrolLogo';
 import { MxPatrolVideoBackground } from '@/components/branding/MxPatrolVideoBackground';
 import { useAuth } from '@/contexts/AuthContext';
@@ -63,7 +63,10 @@ import { resolveSosAlert } from '@/lib/resolveSosAlert';
 import { setFeedbackSoundEnabled } from '@/lib/feedbackSound';
 import { startSosSiren, stopSosSiren } from '@/lib/sosSirenManager';
 
-import { PATROL_PERFORMANCE_BUCKETS, todaysPatrolPerformance, type PatrolPerformanceBucket } from '@/lib/patrolPerformance';
+import { PATROL_PERFORMANCE_BUCKETS, patrolPerformanceInRange, type PatrolPerformanceBucket } from '@/lib/patrolPerformance';
+import { DASHBOARD_PERIOD_OPTIONS, formatOperationalInput, operationalDayStart, parseOperationalDateTime, resolveDashboardPeriod, withCarriedOver, withinPeriod, type DashboardPeriod } from '@/lib/dashboardPeriod';
+import { sosLifecycleStatus } from '@/lib/sosStatus';
+import { useOperationalDay } from '@/hooks/useOperationalDay';
 const LiveMap = lazy(() => import('@/components/dashboard/LiveMap'));
 const BulkRegistration = lazy(() => import('./BulkRegistration'));
 
@@ -102,10 +105,10 @@ type MissedCheckpointRow = {
 };
 
 type DashboardDevice = { id: string; status?: string | null; device_identifier?: string | null; device_name?: string | null; last_seen_at?: string | null; site_id?: string | null };
-type DashboardAlert = { id: string; type?: string | null; is_read?: boolean | null; title?: string | null; message?: string | null; created_at?: string | null; site_id?: string | null; checkpoint_id?: string | null; resolved_at?: string | null; resolved_by?: string | null; resolved_source?: string | null };
+type DashboardAlert = { id: string; type?: string | null; is_read?: boolean | null; title?: string | null; message?: string | null; created_at?: string | null; site_id?: string | null; checkpoint_id?: string | null; resolved_at?: string | null; resolved_by?: string | null; resolved_source?: string | null; acknowledged_at?: string | null };
 type DashboardIncident = { id: string; resolved?: boolean | null; severity?: string | null; title?: string | null; incident_type?: string | null; created_at?: string | null; site_id?: string | null };
 type DashboardScan = { id: string; scanned_at?: string | null; tag_status?: string | null; device_identifier?: string | null; checkpoints?: { name?: string | null } | null; guards?: { full_name?: string | null } | null };
-type DatalogSubmission = { id: string; submitted_at?: string | null; datalog_value?: string | null; responses_json?: any; site_id?: string | null; checkpoint_id?: string | null; sites?: { name?: string | null } | null; checkpoints?: { name?: string | null; data_log_label?: string | null } | null };
+type DatalogSubmission = { id: string; submitted_at?: string | null; datalog_value?: string | null; responses_json?: any; site_id?: string | null; checkpoint_id?: string | null; scan_logs?: { device_identifier?: string | null; gps_lat?: number | null; gps_lng?: number | null } | null; sites?: { name?: string | null } | null; checkpoints?: { name?: string | null; data_log_label?: string | null } | null };
 type IncidentPhotoActivity = { id: string; captured_at?: string | null; created_at?: string | null; company_id?: string | null; site_id?: string | null; device_identifier?: string | null; storage_path?: string | null; media_type?: string | null; gps_lat?: number | null; gps_lng?: number | null; gps_accuracy?: number | null; sites?: { name?: string | null } | null };
 type RecordingActivity = { id: string; captured_at?: string | null; created_at?: string | null; company_id?: string | null; site_id?: string | null; device_identifier?: string | null; storage_path?: string | null; filename?: string | null; media_type?: string | null; duration_seconds?: number | null; gps_lat?: number | null; gps_lng?: number | null; gps_accuracy?: number | null; sites?: { name?: string | null } | null };
 type ActivityType = 'scans' | 'photos' | 'datalog' | 'sos' | 'recordings';
@@ -128,12 +131,13 @@ const PERIODS: Record<string, { label: string; from: () => Date; to: () => Date;
 // to realtime (including datalogs and patrol sessions).
 const DASHBOARD_POLL_MS = 30_000;
 
+// Midnight in Botswana (Africa/Gaborone), whatever timezone the controller's browser uses.
 function startOfDay(daysAgo: number) {
-  const date = new Date();
-  date.setHours(0, 0, 0, 0);
-  date.setDate(date.getDate() - daysAgo);
-  return date;
+  return new Date(operationalDayStart(Date.now()) - daysAgo * 24 * 60 * 60 * 1000);
 }
+const MEDIA_COLUMNS = 'id, captured_at, created_at, company_id, site_id, device_identifier, storage_path, media_type, filename, duration_seconds, gps_lat, gps_lng, gps_accuracy, sites(name)';
+const isAudioMedia = (row: { media_type?: string | null; storage_path?: string | null }) => row.media_type === 'audio' || isAudioEvidencePath(row.storage_path);
+const withRecordingName = (row: RecordingActivity): RecordingActivity => ({ ...row, filename: row.filename ?? row.storage_path?.split('/').pop() ?? null });
 
 function named(row: SessionRow): AssistantPatrolRow {
   return { ...row, patrol_id: row.patrol_routes?.id ?? row.patrol_templates?.id ?? null, patrol_name: row.patrol_routes?.name ?? row.patrol_templates?.name ?? 'Patrol', site_name: row.sites?.name ?? null };
@@ -162,6 +166,46 @@ export default function CommandCenter() {
   const [pendingConfirm, setPendingConfirm] = useState<null | { label: string; run: () => Promise<void> }>(null);
   const [workflow, setWorkflow] = useState<WorkflowState | null>(null);
   const [selectedCompanyId, setSelectedCompanyId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const operationalToday = useOperationalDay();
+  const periodParam = searchParams.get('period');
+  const periodFromParam = searchParams.get('from');
+  const periodToParam = searchParams.get('to');
+  // Recomputed when the Botswana day changes, so "Today" resets at midnight without a reload.
+  const period = useMemo(() => resolveDashboardPeriod(periodParam, Date.now(), { from: periodFromParam, to: periodToParam }), [periodParam, periodFromParam, periodToParam, operationalToday]);
+  const viewingToday = period.key === 'today';
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customDraft, setCustomDraft] = useState({ from: '', to: '' });
+  const customDraftValid = (() => {
+    const from = parseOperationalDateTime(customDraft.from);
+    const to = parseOperationalDateTime(customDraft.to);
+    return from !== null && to !== null && from <= to;
+  })();
+  const choosePeriod = (key: string) => {
+    if (key === 'custom') {
+      setCustomDraft({ from: formatOperationalInput(period.fromMs), to: formatOperationalInput(Math.min(period.toMs - 60_000, Date.now())) });
+      setCustomOpen(true);
+      return;
+    }
+    setCustomOpen(false);
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.delete('from');
+      next.delete('to');
+      if (key === 'today') next.delete('period'); else next.set('period', key);
+      return next;
+    }, { replace: true });
+  };
+  const applyCustomPeriod = () => {
+    if (!customDraftValid) return;
+    setSearchParams((previous) => {
+      const next = new URLSearchParams(previous);
+      next.set('period', 'custom');
+      next.set('from', customDraft.from);
+      next.set('to', customDraft.to);
+      return next;
+    }, { replace: true });
+  };
   const [resolvingSosId, setResolvingSosId] = useState<string | null>(null);
   const [acknowledgedSosIds, setAcknowledgedSosIds] = useState<Set<string>>(() => new Set());
   const [sosSoundArmed, setSosSoundArmed] = useState(() => typeof window !== 'undefined' && window.localStorage.getItem('mxpatrol_sos_sound_armed') === 'true');
@@ -236,18 +280,39 @@ export default function CommandCenter() {
   const checkpoints = useCheckpoints(selectedSiteId ?? 'all');
   const reportJobs = useReportJobs();
   const scanCountToday = useQuery({
-    queryKey: ['dashboard_scan_count_today', selectedSiteId],
+    queryKey: ['dashboard_scan_count_today', selectedCompanyId, selectedSiteId, period.fromIso, period.toIso],
     enabled: !!user && (!isPlatformOwner || !!selectedCompanyId),
     queryFn: async () => {
       let query = supabase
         .from('scan_logs')
         .select('id', { count: 'exact', head: true })
-        .gte('scanned_at', startOfDay(0).toISOString());
+        .gte('scanned_at', period.fromIso)
+        .lt('scanned_at', period.toIso);
       if (ownerScoped && selectedCompanyId) query = query.eq('company_id', selectedCompanyId);
       if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
       const { count, error } = await query;
       if (error) throw error;
       return count ?? 0;
+    },
+  });
+
+  // Today's lists reuse the live dashboard data; other periods load their own scans and patrol sessions.
+  const periodScans = useQuery({
+    queryKey: ['dashboard_period_scans', selectedCompanyId, selectedSiteId, period.fromIso, period.toIso],
+    enabled: !viewingToday && !!user && (!isPlatformOwner || !!selectedCompanyId),
+    queryFn: async () => {
+      let query = supabase
+        .from('scan_logs')
+        .select('*, sites(name), guards(full_name, badge_number), checkpoints(name)')
+        .gte('scanned_at', period.fromIso)
+        .lt('scanned_at', period.toIso)
+        .order('scanned_at', { ascending: false })
+        .limit(200);
+      if (ownerScoped && selectedCompanyId) query = query.eq('company_id', selectedCompanyId);
+      if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data ?? []) as unknown as DashboardScan[];
     },
   });
 
@@ -305,8 +370,28 @@ export default function CommandCenter() {
     },
   });
 
+  const periodPatrols = useQuery({
+    queryKey: ['dashboard_period_patrols', selectedCompanyId, selectedSiteId, period.fromIso, period.toIso],
+    enabled: !viewingToday && !!user && (!!selectedSiteId || ownerScoped),
+    refetchInterval: period.toMs > Date.now() ? DASHBOARD_POLL_MS : false,
+    queryFn: async () => {
+      let query = supabase
+        .from('patrol_sessions')
+        .select('id, status, scheduled_start, scheduled_end, actual_start, finalized_at, checkpoint_completed, checkpoint_total, site_id, patrol_routes(id,name), patrol_templates(id,name), sites(name)')
+        .gte('scheduled_start', period.fromIso)
+        .lt('scheduled_start', period.toIso)
+        .order('scheduled_start', { ascending: false })
+        .limit(1000);
+      if (ownerScoped && selectedCompanyId) query = query.eq('company_id', selectedCompanyId);
+      if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
+      const { data, error } = await query;
+      if (error) throw error;
+      return ((data ?? []) as unknown as SessionRow[]).map(named);
+    },
+  });
+
   const missedCheckpoints = useQuery({
-    queryKey: ['assistant_missed_checkpoints', selectedSiteId],
+    queryKey: ['assistant_missed_checkpoints', selectedSiteId, operationalToday],
     enabled: !!selectedSiteId,
     queryFn: async () => {
       const { data, error } = await supabase
@@ -323,36 +408,41 @@ export default function CommandCenter() {
     },
   });
   const dataLogSubmissions = useQuery({
-    queryKey: ['assistant_data_log_submissions', selectedCompanyId, selectedSiteId],
+    queryKey: ['assistant_data_log_submissions', selectedCompanyId, selectedSiteId, period.fromIso, period.toIso],
     enabled: !!user && (!isPlatformOwner || !!selectedCompanyId),
     refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
-      let query = supabase
+      // The counter uses the exact total; the list shows the newest submissions of the period.
+      let query = (supabase as any)
         .from('data_log_submissions')
-        .select('id, submitted_at, datalog_value, responses_json, site_id, checkpoint_id, sites(name), checkpoints(name, data_log_label)')
+        .select('id, submitted_at, datalog_value, responses_json, site_id, checkpoint_id, sites(name), checkpoints(name, data_log_label), scan_logs!data_log_submissions_scan_log_id_fkey(device_identifier, gps_lat, gps_lng)', { count: 'exact' })
+        .gte('submitted_at', period.fromIso)
+        .lt('submitted_at', period.toIso)
         .order('submitted_at', { ascending: false })
         .limit(100);
       if (ownerScoped && selectedCompanyId) query = query.eq('company_id', selectedCompanyId);
       if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
-      const { data, error } = await query;
+      const { data, error, count } = await query;
       if (error) throw error;
-      return (data ?? []) as unknown as DatalogSubmission[];
+      const rows = (data ?? []) as DatalogSubmission[];
+      return { rows, count: (count as number | null) ?? rows.length };
     },
   });
 
   const incidentPhotoActivity = useQuery({
-    queryKey: ['dashboard_incident_photo_activity', activityCompanyId, selectedSiteId],
+    queryKey: ['dashboard_incident_photo_activity', activityCompanyId, selectedSiteId, period.fromIso, period.toIso],
     enabled: !!user && !!activityCompanyId,
     refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
       const client = supabase as any;
       let query = client
         .from('incident_report_photos')
-        .select('id, captured_at, created_at, company_id, site_id, device_identifier, storage_path, media_type, filename, duration_seconds, gps_lat, gps_lng, gps_accuracy, sites(name)')
+        .select(MEDIA_COLUMNS)
         .eq('company_id', activityCompanyId!)
-        .gte('captured_at', startOfDay(0).toISOString())
+        .gte('captured_at', period.fromIso)
+        .lt('captured_at', period.toIso)
         .order('captured_at', { ascending: false })
-        .limit(100);
+        .limit(300);
       if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
       const { data, error } = await query;
       if (error) throw error;
@@ -361,28 +451,66 @@ export default function CommandCenter() {
   });
 
   const recordingActivity = useQuery({
-    queryKey: ['dashboard_recording_activity', activityCompanyId, selectedSiteId],
+    queryKey: ['dashboard_recording_activity', activityCompanyId, selectedSiteId, period.fromIso, period.toIso],
     enabled: !!user && !!activityCompanyId,
     refetchInterval: DASHBOARD_POLL_MS,
     queryFn: async () => {
       const client = supabase as any;
       let query = client
         .from('incident_report_photos')
-        .select('id, captured_at, created_at, company_id, site_id, device_identifier, storage_path, media_type, filename, duration_seconds, gps_lat, gps_lng, gps_accuracy, sites(name)')
+        .select(MEDIA_COLUMNS)
         .eq('company_id', activityCompanyId!)
-        .gte('captured_at', startOfDay(0).toISOString())
+        .gte('captured_at', period.fromIso)
+        .lt('captured_at', period.toIso)
         .order('captured_at', { ascending: false })
-        .limit(200);
+        .limit(300);
       if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
       const { data, error } = await query;
       if (error) throw error;
-      return ((data ?? []) as RecordingActivity[])
-        .filter((row) => row.media_type === 'audio' || isAudioEvidencePath(row.storage_path))
-        .map((row) => ({ ...row, filename: row.filename ?? row.storage_path?.split('/').pop() ?? null }));
+      return ((data ?? []) as RecordingActivity[]).filter(isAudioMedia).map(withRecordingName);
     },
   });
 
-  const evidenceDecisions = useEvidenceDecisions(activityCompanyId, startOfDay(0).toISOString(), DASHBOARD_POLL_MS);
+  // Photos and recordings of any date that no controller has decided on yet. They stay listed whatever
+  // period is selected. The key sits under 'evidence_reviews' so every decision and media event refreshes it.
+  const pendingMedia = useQuery({
+    queryKey: ['evidence_reviews', 'pending_media', activityCompanyId, selectedSiteId],
+    enabled: !!user && !!activityCompanyId,
+    queryFn: async () => {
+      const client = supabase as any;
+      let query = client
+        .from('incident_report_photos')
+        .select(MEDIA_COLUMNS + ', evidence_reviews(id)')
+        .eq('company_id', activityCompanyId!)
+        .is('evidence_reviews', null)
+        .order('captured_at', { ascending: false })
+        .limit(300);
+      if (selectedSiteId) query = query.eq('site_id', selectedSiteId);
+      const { data, error } = await query;
+      if (error) throw error;
+      return (data ?? []) as RecordingActivity[];
+    },
+  });
+
+  // SOS alerts raised in the selected period, plus every SOS alert that is still unresolved.
+  const sosAlertRows = useQuery({
+    queryKey: ['dashboard_sos_alerts', activityCompanyId, period.fromIso, period.toIso],
+    enabled: !!user && !!activityCompanyId,
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('alerts')
+        .select('*, sites(name), checkpoints(name)')
+        .eq('company_id', activityCompanyId!)
+        .eq('type', 'panic_button')
+        .or(`and(created_at.gte.${period.fromIso},created_at.lt.${period.toIso}),and(resolved_at.is.null,or(is_read.is.null,is_read.is.false))`)
+        .order('created_at', { ascending: false })
+        .limit(300);
+      if (error) throw error;
+      return (data ?? []) as unknown as DashboardAlert[];
+    },
+  });
+
+  const evidenceDecisions = useEvidenceDecisions(activityCompanyId, period.fromIso, DASHBOARD_POLL_MS);
 
   const activityAcknowledgements = useQuery({
     queryKey: ['dashboard_activity_acknowledgements', user?.id, activityCompanyId, selectedSiteId],
@@ -445,12 +573,13 @@ export default function CommandCenter() {
   const ownerData = ownerScoped ? ownerScopedData.data : null;
   const siteDevices = (ownerData?.devices ?? devices.data ?? []) as DashboardDevice[];
   const siteCheckpointIdSet = new Set(((checkpoints.data ?? []) as any[]).map((cp) => cp.id));
-  const siteAlerts = ownerData ? (ownerData.alerts as DashboardAlert[]) : ((alerts.data ?? []) as DashboardAlert[]).filter((row) => {
+  const alertInSite = (row: DashboardAlert) => {
     if (!selectedSiteId) return true;
     if (row.site_id) return row.site_id === selectedSiteId;
     if (row.checkpoint_id) return siteCheckpointIdSet.has(row.checkpoint_id);
     return false;
-  });
+  };
+  const siteAlerts = ownerData ? (ownerData.alerts as DashboardAlert[]) : ((alerts.data ?? []) as DashboardAlert[]).filter(alertInSite);
   const siteIncidents = ownerData ? (ownerData.incidents as DashboardIncident[]) : ((incidents.data ?? []) as DashboardIncident[]).filter((row) => !selectedSiteId || row.site_id === selectedSiteId);
   const sitePatrols = ownerData?.patrols ?? patrols.data ?? [];
   const siteScans = (ownerData?.scans ?? scans.data ?? []) as DashboardScan[];
@@ -458,7 +587,7 @@ export default function CommandCenter() {
   const siteRoutes = (ownerData?.routes ?? configOptions.data?.routes ?? []) as any[];
   const siteForms = (ownerData?.forms ?? configOptions.data?.forms ?? []) as any[];
   const siteReportJobs = (reportJobs.data ?? []).filter((job) => !selectedSiteId || job.site_id === selectedSiteId || job.site_id === null);
-  const siteDataLogs = (ownerData?.dataLogs ?? dataLogSubmissions.data ?? []) as DatalogSubmission[];
+  const siteDataLogs = (ownerData?.dataLogs ?? dataLogSubmissions.data?.rows ?? []) as DatalogSubmission[];
   const livePatrolRows = sitePatrols.filter((row) => ["active", "in_progress", "late_start", "awaiting_start"].includes(String(row.status)));
   const livePatrolIds = livePatrolRows.map((row) => row.id).filter(Boolean);
   const livePatrolCheckpoints = useQuery({
@@ -671,22 +800,21 @@ export default function CommandCenter() {
   };
 
 
-  const periodRows = (period: keyof typeof PERIODS) => {
-    const from = PERIODS[period].from().getTime();
-    const to = PERIODS[period].to().getTime();
+  const rowsBetween = (from: number, to: number, sessions: AssistantPatrolRow[], scanRows: DashboardScan[]) => {
     const within = (iso: string | null | undefined) => {
       if (!iso) return false;
       const value = new Date(iso).getTime();
       return value >= from && value <= to;
     };
     return {
-      sessions: sitePatrols.filter((row) => within(row.scheduled_start)),
-      scans: siteScans.filter((row: any) => within(row.scanned_at)),
+      sessions: sessions.filter((row) => within(row.scheduled_start)),
+      scans: scanRows.filter((row: any) => within(row.scanned_at)),
       incidents: siteIncidents.filter((row: any) => within(row.created_at)),
       alerts: siteAlerts.filter((row: any) => within(row.created_at)),
       dataLogs: siteDataLogs.filter((row: any) => within(row.submitted_at ?? row.created_at)),
     };
   };
+  const periodRows = (name: keyof typeof PERIODS) => rowsBetween(PERIODS[name].from().getTime(), PERIODS[name].to().getTime(), sitePatrols, siteScans);
 
   const runReportPeriod = (period: keyof typeof PERIODS) => {
     const rows = periodRows(period);
@@ -728,6 +856,7 @@ export default function CommandCenter() {
       window.dispatchEvent(new CustomEvent('mxpatrol:sos-resolved', { detail: { id: alert.id } }));
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['alerts'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard_sos_alerts'] }),
         queryClient.invalidateQueries({ queryKey: ['assistant_owner_scoped_dashboard'] }),
       ]);
     } finally {
@@ -783,9 +912,9 @@ export default function CommandCenter() {
   };
 
   const openActivityMetric = (activityType: ActivityType) => {
-    const title = activityTitle(activityType) + ' - ' + selectedSite;
+    const title = activityTitle(activityType, period.label) + ' - ' + selectedSite;
     setMessages((rows) => [...rows.filter((row) => row.activityType !== activityType), { id: Date.now(), from: 'assistant', title, activityType, body: null }]);
-    if (activityType === 'sos') todaySosAlerts.filter((alert) => !alert.is_read).forEach(handleAcknowledgeSos);
+    if (activityType === 'sos') panelSosAlerts.filter((alert) => !alert.is_read).forEach(handleAcknowledgeSos);
     void acknowledgeActivity(activityType).catch((error) => addAssistant('ACKNOWLEDGEMENT FAILED', <p>{error instanceof Error ? error.message : 'Could not save activity acknowledgement.'}</p>));
   };
   const runAction = (action: string) => {    const expandedAction = actionNeedsExpandedAssistant(action);
@@ -821,7 +950,7 @@ export default function CommandCenter() {
     if (action === 'late_sessions') return addAssistant('LATE SESSIONS - ' + selectedSite, <PatrolSessionDrilldown rows={periodRows('today').sessions} kind='late' />);
     if (action === 'missed_sessions') return addAssistant('MISSED SESSIONS - ' + selectedSite, <PatrolSessionDrilldown rows={periodRows('today').sessions} kind='missed' />);
     if (action === 'missed_checkpoints') return addAssistant('MISSED CHECKPOINTS TODAY - ' + selectedSite, <MissedCheckpointList rows={missedCheckpoints.data ?? []} loading={missedCheckpoints.isLoading} />);
-    if (action === 'datalog_today') return addAssistant('DATALOG TODAY - ' + selectedSite, <CurrentDatalogEntries rows={todayDataLogs} />);
+    if (action === 'datalog_today') return addAssistant('DATALOG ' + period.label.toUpperCase() + ' - ' + selectedSite, <CurrentDatalogEntries rows={periodDataLogs} total={datalogCountValue} periodLabel={period.label} showDate={!viewingToday} deviceName={deviceLabel} />);
     if (action === 'view_companies') {
       if (!isPlatformOwner) return addAssistant('OWNER ACCESS REQUIRED', <p>Only MX Patrol platform owners can view all companies.</p>);
       return addAssistant('COMPANIES', <CompanyList rows={platformCompanies.data ?? []} loading={platformCompanies.isLoading} selectedId={selectedCompanyId} onSelect={(company) => { setSelectedCompanyId(company.id); setState((prev) => ({ ...prev, activeSiteId: null })); addAssistant('COMPANY CONTEXT UPDATED', <p>Now managing <b>{company.name}</b>. Choose <b>View Sites</b> or <b>Register Site</b> next.</p>); }} />);
@@ -966,50 +1095,58 @@ export default function CommandCenter() {
     pulseMapResize();
   }, [mapLayout]);
 
+  const nowMs = Date.now();
   const todayRows = periodRows('today');
   const todayPatrolRows = todayRows.sessions;
-  const todayDataLogs = siteDataLogs.filter((row) => {
-    const value = new Date(row.submitted_at ?? 0).getTime();
-    return Number.isFinite(value) && value >= startOfDay(0).getTime() && value <= Date.now();
-  });
-  const todayIncidentPhotos = (incidentPhotoActivity.data ?? []).filter((row) => withinToday(row.captured_at ?? row.created_at) && isImageEvidencePath(row.storage_path));
-  const todayRecordings = (recordingActivity.data ?? []).filter((row) => withinToday(row.captured_at ?? row.created_at));
-  const todaySosAlerts = todayRows.alerts.filter((row) => row.type === 'panic_button');
+  // Everything below follows the selected period. Periods that are still running stop at the present moment.
+  const selectedRows = viewingToday ? todayRows : rowsBetween(period.fromMs, Math.min(period.toMs, nowMs), periodPatrols.data ?? [], periodScans.data ?? []);
+  const periodPatrolRows = selectedRows.sessions;
+  const periodDataLogs = (dataLogSubmissions.data?.rows ?? []).filter((row) => withinPeriod(row.submitted_at, period));
+  const periodPhotos = (incidentPhotoActivity.data ?? []).filter((row) => withinPeriod(row.captured_at ?? row.created_at, period) && isImageEvidencePath(row.storage_path));
+  const periodRecordings = (recordingActivity.data ?? []).filter((row) => withinPeriod(row.captured_at ?? row.created_at, period));
+  const periodDecisions = evidenceDecisions.data ?? [];
+  // Unresolved items carry over from any date: the counters reset, the items stay until a controller acts.
+  const carriedMedia = pendingMedia.data ?? [];
+  const panelPhotos = withCarriedOver(periodPhotos, carriedMedia.filter((row) => !isAudioMedia(row) && (row.media_type ?? 'photo') === 'photo' && isImageEvidencePath(row.storage_path)) as IncidentPhotoActivity[]);
+  const panelRecordings = withCarriedOver(periodRecordings, carriedMedia.filter(isAudioMedia).map(withRecordingName));
+  const sosRows = (sosAlertRows.data ?? []).filter(alertInSite);
+  const periodSosAlerts = sosRows.filter((row) => withinPeriod(row.created_at, period));
+  const unresolvedSosAlerts = sosRows.filter((row) => sosLifecycleStatus(row) !== 'resolved');
+  const panelSosAlerts = withCarriedOver(periodSosAlerts, unresolvedSosAlerts);
+  const deviceLabel = (identifier?: string | null) => siteDevices.find((device) => device.device_identifier === identifier)?.device_name ?? identifier ?? null;
   const ackMap = new Map<ActivityType, string | null>();
   for (const row of activityAcknowledgements.data ?? []) {
     const current = ackMap.get(row.activity_type);
-    const currentTime = current ? new Date(current).getTime() : 0;
     const rowTime = row.acknowledged_at ? new Date(row.acknowledged_at).getTime() : 0;
+    const currentTime = current ? new Date(current).getTime() : 0;
     if (!current || rowTime > currentTime) ackMap.set(row.activity_type, row.acknowledged_at);
   }
   const openIncidents = siteIncidents.filter((row) => !row.resolved);
   const operationPatrolRows = [...livePatrolRows, ...todayPatrolRows.filter((row) => !livePatrolRows.some((live) => live.id === row.id))];
   const onlineDevices = siteDevices.filter((device) => device.status === 'online').length;
   const activePatrolCount = livePatrolRows.length;
-  const sosAlertCount = todaySosAlerts.filter((row) => !row.is_read).length;
+  const sosAlertCount = unresolvedSosAlerts.length;
   const openIncidentCount = openIncidents.length;
-  const todayIncidentCount = todayRows.incidents.length;
   const highPriorityIncidentCount = openIncidents.filter((row) => ['high', 'critical'].includes(String(row.severity))).length;
-  const loadedScansToday = todayRows.scans.length;
-  const scanCountValue = scanCountToday.data ?? loadedScansToday;
-  const photoCountValue = todayIncidentPhotos.length;
-  const datalogCountValue = todayDataLogs.length;
-  const recordingCountValue = todayRecordings.length;
+  const scanCountValue = scanCountToday.data ?? selectedRows.scans.length;
+  const photoCountValue = periodPhotos.length;
+  const datalogCountValue = dataLogSubmissions.data?.count ?? periodDataLogs.length;
+  const recordingCountValue = periodRecordings.length;
   const activityLatest: Record<ActivityType, string | null> = {
-    scans: latestIso(todayRows.scans, (row) => row.scanned_at),
-    photos: latestIso(todayIncidentPhotos, (row) => row.captured_at ?? row.created_at),
-    datalog: latestIso(todayDataLogs, (row) => row.submitted_at),
-    sos: latestIso(todaySosAlerts, (row) => row.created_at),
-    recordings: latestIso(todayRecordings, (row) => row.captured_at ?? row.created_at),
+    scans: latestIso(selectedRows.scans, (row) => row.scanned_at),
+    photos: latestIso(panelPhotos, (row) => row.captured_at ?? row.created_at),
+    datalog: latestIso(periodDataLogs, (row) => row.submitted_at),
+    sos: latestIso(panelSosAlerts, (row) => row.created_at),
+    recordings: latestIso(panelRecordings, (row) => row.captured_at ?? row.created_at),
   };
   // Photos and recordings stay flagged until a controller reviews or attaches each one; opening the panel is not a review.
-  const todayDecisions = evidenceDecisions.data ?? [];
-  const pendingEvidence = { photos: pendingEvidenceCount(todayIncidentPhotos, todayDecisions), recordings: pendingEvidenceCount(todayRecordings, todayDecisions) };
+  const pendingEvidence = { photos: pendingEvidenceCount(panelPhotos, periodDecisions), recordings: pendingEvidenceCount(panelRecordings, periodDecisions) };
   const activityUnseen = (activityType: ActivityType) => (activityType === 'photos' || activityType === 'recordings') && evidenceDecisions.isSuccess
     ? pendingEvidence[activityType] > 0
     : isNewerThanAck(activityLatest[activityType], ackMap.get(activityType));
-  const patrolCounts = patrolStatusCounts(todayPatrolRows);
-  const totalPatrols = Object.values(patrolCounts).reduce((total, value) => total + value, 0) || todayPatrolRows.length;
+  const patrolCounts = patrolStatusCounts(periodPatrolRows);
+  const totalPatrols = Object.values(patrolCounts).reduce((total, value) => total + value, 0) || periodPatrolRows.length;
+  const periodWord = period.key === 'custom' ? 'in range' : period.label.toLowerCase();
   const activityBuckets = Array.from({ length: 12 }, (_, index) => {
     const hour = index * 2;
     return {
@@ -1029,7 +1166,7 @@ export default function CommandCenter() {
             <div className='mx-command-logo flex items-center justify-center'>
               <TTechMxPatrolLogo variant='header' priority className='w-52 max-w-full' />
             </div>
-            <div className='grid gap-2 md:grid-cols-2'>
+            <div className={'grid gap-2 md:grid-cols-2' + (isPlatformOwner ? ' xl:grid-cols-3' : '')}>
               {isPlatformOwner ? <label className='mx-command-control flex min-w-0 items-center gap-3 px-3 py-2 text-sm text-slate-300'>
                 <Users className='h-4 w-4 shrink-0 text-emerald-300' />
                 <span className='min-w-0 flex-1'>
@@ -1053,6 +1190,28 @@ export default function CommandCenter() {
                 </span>
                 <ChevronDown className='h-4 w-4 text-slate-500' />
               </label>
+              <label className='mx-command-control flex min-w-0 items-center gap-3 px-3 py-2 text-sm text-slate-300'>
+                <CalendarDays className='h-4 w-4 shrink-0 text-cyan-300' />
+                <span className='min-w-0 flex-1'>
+                  <span className='block text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500'>Period · Botswana time</span>
+                  <select aria-label='Dashboard period' value={customOpen || period.key === 'custom' ? 'custom' : period.key} onChange={(event) => choosePeriod(event.target.value)} className='w-full bg-transparent text-sm font-bold text-white outline-none'>
+                    {DASHBOARD_PERIOD_OPTIONS.map((option) => <option key={option.key} value={option.key} className='bg-slate-950'>{option.label}</option>)}
+                  </select>
+                </span>
+                <ChevronDown className='h-4 w-4 text-slate-500' />
+              </label>
+              {customOpen || period.key === 'custom' ? <form className='mx-command-control flex min-w-0 flex-wrap items-end gap-2 px-3 py-2 text-sm text-slate-300 md:col-span-full' onSubmit={(event) => { event.preventDefault(); applyCustomPeriod(); }}>
+                <label className='min-w-0 flex-1 basis-40'>
+                  <span className='block text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500'>From</span>
+                  <input type='datetime-local' aria-label='Custom range from' value={customOpen ? customDraft.from : periodFromParam ?? ''} onFocus={() => { if (!customOpen) { setCustomDraft({ from: periodFromParam ?? '', to: periodToParam ?? '' }); setCustomOpen(true); } }} onChange={(event) => setCustomDraft((draft) => ({ ...draft, from: event.target.value }))} className='w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-sm text-white outline-none [color-scheme:dark] focus:border-cyan-400/50' />
+                </label>
+                <label className='min-w-0 flex-1 basis-40'>
+                  <span className='block text-[10px] font-bold uppercase tracking-[0.16em] text-slate-500'>To</span>
+                  <input type='datetime-local' aria-label='Custom range to' value={customOpen ? customDraft.to : periodToParam ?? ''} onFocus={() => { if (!customOpen) { setCustomDraft({ from: periodFromParam ?? '', to: periodToParam ?? '' }); setCustomOpen(true); } }} onChange={(event) => setCustomDraft((draft) => ({ ...draft, to: event.target.value }))} className='w-full rounded-md border border-white/10 bg-black/30 px-2 py-1.5 text-sm text-white outline-none [color-scheme:dark] focus:border-cyan-400/50' />
+                </label>
+                <button type='submit' disabled={!customOpen || !customDraftValid} className='rounded-md border border-cyan-400/40 bg-cyan-400/10 px-3 py-1.5 text-sm font-bold text-cyan-100 disabled:cursor-not-allowed disabled:opacity-40'>Apply</button>
+                {customOpen && !customDraftValid ? <p role='alert' className='basis-full text-xs text-amber-200'>Choose a start that is not later than the end.</p> : null}
+              </form> : null}
             </div>
             <div className='mx-command-status flex items-center justify-end gap-3 text-xs text-slate-300'>
               <span className='h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.85)]' />
@@ -1093,7 +1252,7 @@ export default function CommandCenter() {
                     <Shortcut onClick={() => submit('patrol report')} icon={FileText} label='Patrol Report' />
                     <Shortcut onClick={() => { setInlinePanel(null); submit('menu'); }} icon={X} label='Close Panel' />
                   </div>
-                  {messages.map((message) => message.from === 'user' ? <UserBubble key={message.id}>{message.body}</UserBubble> : <AssistantBubble key={message.id} title={message.title ?? 'MX PATROL'}>{message.activityType ? <ActivityDrilldown type={message.activityType} site={selectedSite} companyId={activityCompanyId} devices={siteDevices} scans={todayRows.scans} photos={todayIncidentPhotos} dataLogs={todayDataLogs} sosAlerts={todaySosAlerts} recordings={todayRecordings} decisions={todayDecisions} incidents={openIncidents} canReview={canManage} /> : message.menuKey ? <MenuView site={selectedSite} node={menuNode(message.menuKey)} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /> : message.body}</AssistantBubble>)}
+                  {messages.map((message) => message.from === 'user' ? <UserBubble key={message.id}>{message.body}</UserBubble> : <AssistantBubble key={message.id} title={message.activityType ? activityTitle(message.activityType, period.label) + ' - ' + selectedSite : message.title ?? 'MX PATROL'}>{message.activityType ? <ActivityDrilldown type={message.activityType} site={selectedSite} companyId={activityCompanyId} devices={siteDevices} scans={selectedRows.scans} photos={panelPhotos} dataLogs={periodDataLogs} dataLogTotal={datalogCountValue} sosAlerts={panelSosAlerts} recordings={panelRecordings} decisions={periodDecisions} incidents={openIncidents} canReview={canManage} periodLabel={period.label} showDate={!viewingToday} /> : message.menuKey ? <MenuView site={selectedSite} node={menuNode(message.menuKey)} isPlatformOwner={isPlatformOwner} canManageDemo={canManageDemo} /> : message.body}</AssistantBubble>)}
                   {pendingConfirm ? <div className='rounded-xl border border-amber-400/25 bg-amber-400/5 p-3 text-sm text-amber-100'><p className='font-bold'>{pendingConfirm.label}</p><div className='mt-2 flex gap-2'><button type='button' onClick={() => submit('confirm')} className='rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-3 py-2 font-semibold text-emerald-200'>Confirm</button><button type='button' onClick={() => submit('cancel')} className='rounded-lg border border-white/10 px-3 py-2 font-semibold text-slate-300'>Cancel</button></div></div> : null}
                   {inlinePanel ? <div className='rounded-xl border border-emerald-400/20'>{inlinePanel}</div> : null}
                   <div ref={messagesEndRef} aria-hidden='true' />
@@ -1118,15 +1277,15 @@ export default function CommandCenter() {
                 <div>
                   <p className='mx-rail-heading'>Operations</p>
                   <div className='mx-ops-grid mt-3 grid grid-cols-2 gap-2'>
-                    <CommandMetric icon={Users} label='Live Patrols' value={activePatrolCount} detail={`${totalPatrols || todayPatrolRows.length} today`} tone='emerald' />
+                    <CommandMetric icon={Users} label='Live Patrols' value={activePatrolCount} detail={`${totalPatrols} ${periodWord}`} tone='emerald' />
                     <CommandMetric icon={Smartphone} label='Devices Online' value={onlineDevices} detail={`${siteDevices.length} reporting`} tone='cyan' />
-                    <CommandMetric icon={ShieldAlert} label='SOS Alerts' value={todaySosAlerts.length} detail={sosAlertCount ? 'Action required' : 'All clear'} tone='rose' active={activityUnseen('sos')} onClick={() => openActivityMetric('sos')} />
+                    <CommandMetric icon={ShieldAlert} label='SOS Alerts' value={periodSosAlerts.length} detail={sosAlertCount ? `${sosAlertCount} unresolved` : 'All clear'} tone='rose' active={activityUnseen('sos')} onClick={() => openActivityMetric('sos')} />
                     <CommandMetric icon={Shield} label='Open Incidents' value={openIncidentCount} detail={`${highPriorityIncidentCount} high priority`} tone='amber' />
                   </div>
                 </div>
 
                 <div>
-                  <p className='mx-rail-heading'>Today&apos;s Activity</p>
+                  <p className='mx-rail-heading'>{viewingToday ? "Today's Activity" : 'Activity · ' + period.label}</p>
                   <div className='mx-activity-grid mt-3 grid grid-cols-4 gap-2'>
                     <ActivityRailRow label='Scans' value={scanCountValue} active={activityUnseen('scans')} onClick={() => openActivityMetric('scans')} />
                     <ActivityRailRow label='Photos' value={photoCountValue} active={activityUnseen('photos')} onClick={() => openActivityMetric('photos')} />
@@ -1136,9 +1295,10 @@ export default function CommandCenter() {
                 </div>
 
                 <PatrolPerformancePanel
-                  rows={patrols.data ?? []}
-                  loading={patrols.isLoading}
-                  onOpen={(bucket, rows) => addAssistant(PATROL_PERFORMANCE_TITLES[bucket] + ' TODAY - ' + selectedSite, <PatrolPerformanceList rows={rows} bucket={bucket} />)}
+                  rows={viewingToday ? patrols.data ?? [] : periodPatrols.data ?? []}
+                  loading={viewingToday ? patrols.isLoading : periodPatrols.isLoading}
+                  period={period}
+                  onOpen={(bucket, rows) => addAssistant(PATROL_PERFORMANCE_TITLES[bucket] + ' ' + period.label.toUpperCase() + ' - ' + selectedSite, <PatrolPerformanceList rows={rows} bucket={bucket} periodLabel={period.label} />)}
                 />
 
                 <div className={(mapExpanded ? 'mx-live-map-panel-expanded ' : '') + 'mx-live-map-panel'} data-layout={mapLayout}>
@@ -1153,7 +1313,7 @@ export default function CommandCenter() {
                   </div>
                 </div>
 
-                <VoiceMessagesPanel recordings={todayRecordings} companyId={activityCompanyId} siteName={(id) => availableSites.find((site) => site.id === id)?.name ?? selectedSite} selectedSite={selectedSite} siteId={selectedSiteId} devices={siteDevices} canSend={canManage || isPlatformOwner} onOpenAll={() => openActivityMetric('recordings')} />
+                <VoiceMessagesPanel recordings={periodRecordings} companyId={activityCompanyId} siteName={(id) => availableSites.find((site) => site.id === id)?.name ?? selectedSite} selectedSite={selectedSite} siteId={selectedSiteId} devices={siteDevices} canSend={canManage || isPlatformOwner} onOpenAll={() => openActivityMetric('recordings')} />
 
                 <div>
                   <p className='mx-rail-heading'>Current Patrols</p>
@@ -1165,7 +1325,7 @@ export default function CommandCenter() {
                 {sosAlertCount ? <div>
                   <p className='mx-rail-heading text-rose-200'>SOS</p>
                   <div className='mt-3'>
-                    <SosResolutionPanel alerts={siteAlerts} siteName={selectedSite} canManage={canManage} resolvingId={resolvingSosId} acknowledgedIds={acknowledgedSosIds} soundPrompt={sosSoundPrompt} onAcknowledge={handleAcknowledgeSos} onEnableSound={handleEnableSosSound} onResolve={handleResolveSos} />
+                    <SosResolutionPanel alerts={withCarriedOver(siteAlerts, unresolvedSosAlerts)} siteName={selectedSite} canManage={canManage} resolvingId={resolvingSosId} acknowledgedIds={acknowledgedSosIds} soundPrompt={sosSoundPrompt} onAcknowledge={handleAcknowledgeSos} onEnableSound={handleEnableSosSound} onResolve={handleResolveSos} />
                   </div>
                 </div> : null}
               </section>
@@ -1325,7 +1485,7 @@ function VoiceMessagesPanel({ recordings, companyId, siteName, selectedSite, sit
             <span className='font-mono text-[11px] text-slate-400'>{formatVoiceDurationSeconds(row.duration_seconds)}</span>
           </button>;
         })}
-        {!recordings.length ? <p className='rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-slate-500'>No voice recordings today.</p> : null}
+        {!recordings.length ? <p className='rounded-lg border border-white/5 bg-black/20 px-3 py-2 text-slate-500'>No voice recordings in this period.</p> : null}
       </div>
 
       <GuardVoiceAutoPlayer companyId={companyId} siteId={siteId} siteName={siteName} />
@@ -1489,14 +1649,14 @@ function SiteActivityTodayMatrix({ site, counts, unseen, onOpen }: { site: strin
   </div>;
 }
 
-function ActivityDrilldown({ type, site, companyId, devices, scans, photos, dataLogs, sosAlerts, recordings, decisions, incidents, canReview }: { type: ActivityType; site: string; companyId: string | null; devices: DashboardDevice[]; scans: DashboardScan[]; photos: IncidentPhotoActivity[]; dataLogs: DatalogSubmission[]; sosAlerts: DashboardAlert[]; recordings: RecordingActivity[]; decisions: EvidenceDecision[]; incidents: EvidenceIncidentOption[]; canReview: boolean }) {
+function ActivityDrilldown({ type, site, companyId, devices, scans, photos, dataLogs, dataLogTotal, sosAlerts, recordings, decisions, incidents, canReview, periodLabel, showDate }: { type: ActivityType; site: string; companyId: string | null; devices: DashboardDevice[]; scans: DashboardScan[]; photos: IncidentPhotoActivity[]; dataLogs: DatalogSubmission[]; dataLogTotal: number; sosAlerts: DashboardAlert[]; recordings: RecordingActivity[]; decisions: EvidenceDecision[]; incidents: EvidenceIncidentOption[]; canReview: boolean; periodLabel: string; showDate: boolean }) {
   const deviceLabel = (identifier?: string | null) => devices.find((device) => device.device_identifier === identifier)?.device_name ?? identifier ?? 'Device not recorded';
   // Evidence still awaiting a decision is listed first so it is never pushed out of view by reviewed items.
   const pendingFirst = <T extends { id: string }>(rows: T[]) => [...rows].sort((a, b) => Number(evidenceStatus(a.id, decisions).state !== 'pending') - Number(evidenceStatus(b.id, decisions).state !== 'pending')).slice(0, 30);
-  const empty = <p className='text-slate-400'>No {activityTitle(type).toLowerCase()} records for {site} today.</p>;
-  if (type === 'scans') return scans.length ? <ReportRows rows={scans.slice(0, 12).map((row) => ({ label: row.checkpoints?.name ?? row.device_identifier ?? 'Checkpoint scan', value: assistantTime(row.scanned_at) ?? '--:--', meta: row.tag_status ?? undefined }))} empty='' /> : empty;
+  const empty = <p className='text-slate-400'>No {ACTIVITY_LABELS[type].toLowerCase()} records for {site} · {periodLabel}.</p>;
+  if (type === 'scans') return scans.length ? <ReportRows rows={scans.slice(0, 12).map((row) => ({ label: row.checkpoints?.name ?? row.device_identifier ?? 'Checkpoint scan', value: [showDate ? assistantDate(row.scanned_at) : null, assistantTime(row.scanned_at) ?? '--:--'].filter(Boolean).join(' '), meta: row.tag_status ?? undefined }))} empty='' /> : empty;
   if (type === 'photos') return photos.length ? <div className='space-y-3'>{pendingFirst(photos).map((row) => <PhotoEventCard key={row.id} photo={row} companyId={companyId} deviceName={deviceLabel(row.device_identifier)} actions={<EvidenceActions media={row} kind='photo' decisions={decisions} incidents={incidents} canReview={canReview} />} />)}</div> : empty;
-  if (type === 'datalog') return <CurrentDatalogEntries rows={dataLogs} />;
+  if (type === 'datalog') return <CurrentDatalogEntries rows={dataLogs} total={dataLogTotal} periodLabel={periodLabel} showDate={showDate} deviceName={(identifier) => identifier ? deviceLabel(identifier) : null} />;
   if (type === 'sos') return sosAlerts.length ? <AlertRows rows={sosAlerts} /> : empty;
   return recordings.length ? <div className='space-y-3'>{pendingFirst(recordings).map((row) => <RecordingEventCard key={row.id} recording={row} companyId={companyId} deviceName={deviceLabel(row.device_identifier)} actions={<EvidenceActions media={row} kind='recording' decisions={decisions} incidents={incidents} canReview={canReview} />} />)}</div> : empty;
 }
@@ -1542,14 +1702,9 @@ function PhotoEventCard({ photo, companyId, deviceName, actions }: { photo: Inci
   </div>;
 }
 
-function activityTitle(type: ActivityType) {
-  const labels: Record<ActivityType, string> = { scans: 'Scans Today', photos: 'Photos Today', datalog: 'Datalog Today', sos: 'SOS Alerts Today', recordings: 'Recordings Today' };
-  return labels[type];
-}
-
-function withinToday(iso?: string | null) {
-  const value = new Date(iso ?? 0).getTime();
-  return Number.isFinite(value) && value >= startOfDay(0).getTime() && value <= Date.now();
+const ACTIVITY_LABELS: Record<ActivityType, string> = { scans: 'Scans', photos: 'Photos', datalog: 'Datalog', sos: 'SOS Alerts', recordings: 'Recordings' };
+function activityTitle(type: ActivityType, periodLabel: string) {
+  return ACTIVITY_LABELS[type] + ' ' + periodLabel;
 }
 
 function latestIso<T>(rows: T[], getIso: (row: T) => string | null | undefined) {
@@ -2480,14 +2635,18 @@ function BiometricEvaluationPanel({ site }: { site: string }) {
   </div>;
 }
 
-function CurrentDatalogEntries({ rows }: { rows: DatalogSubmission[] }) {
+// Datalogs go straight into the Datalog Report: this is a read-only list with no review step.
+function CurrentDatalogEntries({ rows, total, periodLabel, showDate, deviceName }: { rows: DatalogSubmission[]; total: number; periodLabel: string; showDate: boolean; deviceName: (identifier?: string | null) => string | null }) {
   const entries = rows.map((entry) => {
     const label = String(entry.checkpoints?.data_log_label ?? entry.responses_json?.label ?? 'Datalog');
     const value = String(entry.datalog_value ?? entry.responses_json?.datalog_value ?? '-');
-    const when = assistantTime(entry.submitted_at) ?? '--:--';
-    return { label: `${entry.checkpoints?.name ?? 'Checkpoint'} - ${when}`, value: `${label}: ${value}` };
+    const when = [showDate ? assistantDate(entry.submitted_at) : null, assistantTime(entry.submitted_at) ?? '--:--'].filter(Boolean).join(' ');
+    const scan = entry.scan_logs;
+    const gps = scan?.gps_lat != null && scan?.gps_lng != null ? `GPS ${Number(scan.gps_lat).toFixed(5)}, ${Number(scan.gps_lng).toFixed(5)}` : null;
+    const details = [deviceName(scan?.device_identifier), gps].filter(Boolean).join(' · ');
+    return { label: `${entry.checkpoints?.name ?? 'Checkpoint'} - ${when}`, value: `${label}: ${value}${details ? ` (${details})` : ''}` };
   });
-  return <div><MetricGrid items={[["Entries today", rows.length], ["Checkpoints", new Set(rows.map((row) => row.checkpoint_id).filter(Boolean)).size]]} /><ReportRows rows={entries} empty='No Datalog entries captured today for this site.' /></div>;
+  return <div><MetricGrid items={[['Entries · ' + periodLabel, total], ['Checkpoints', new Set(rows.map((row) => row.checkpoint_id).filter(Boolean)).size]]} />{total > rows.length ? <p className='mt-2 text-xs text-slate-400'>Showing the newest {rows.length} of {total}. The Datalog Report lists every entry.</p> : null}<ReportRows rows={entries} empty={'No Datalog entries captured for this site · ' + periodLabel + '.'} /></div>;
 }
 function Summary({ devices, alerts, incidents, patrols, scans }: { devices: any[]; alerts: any[]; incidents: any[]; patrols: AssistantPatrolRow[]; scans: any[] }) { return <MetricGrid items={[['Devices Online', devices.filter((row) => row.status === 'online').length], ['Devices Offline', devices.filter((row) => row.status === 'offline').length], ['Active Patrols', patrols.filter((row) => ['active', 'in_progress'].includes(String(row.status))).length], ['Completed', filterPatrols(patrols, 'completed').length], ['Incidents', incidents.length], ['SOS', alerts.filter((row: any) => row.type === 'panic_button' && !row.is_read).length], ['Scans', scans.length]]} />; }
 function Attention({ devices, alerts, patrols }: { devices: any[]; alerts: any[]; patrols: AssistantPatrolRow[] }) { return <MetricGrid items={[['Open Alerts', alerts.filter((row: any) => !row.is_read).length], ['SOS Alerts', alerts.filter((row: any) => row.type === 'panic_button').length], ['Offline Devices', devices.filter((row) => row.status === 'offline').length], ['Missed Patrols', filterPatrols(patrols, 'missed').length]]} />; }
@@ -2775,9 +2934,9 @@ const PATROL_PERFORMANCE_STYLE: Record<PatrolPerformanceBucket, { label: string;
   missed: { label: 'Missed', tone: 'border-rose-400/40 bg-rose-400/10 text-rose-200' },
 };
 
-function PatrolPerformancePanel({ rows, loading, onOpen }: { rows: AssistantPatrolRow[]; loading: boolean; onOpen: (bucket: PatrolPerformanceBucket, rows: AssistantPatrolRow[]) => void }) {
-  const { groups, counts, total } = todaysPatrolPerformance(rows);
-  return <div aria-label='Patrol performance today'>
+function PatrolPerformancePanel({ rows, loading, period, onOpen }: { rows: AssistantPatrolRow[]; loading: boolean; period: DashboardPeriod; onOpen: (bucket: PatrolPerformanceBucket, rows: AssistantPatrolRow[]) => void }) {
+  const { groups, counts, total } = patrolPerformanceInRange(rows, period.fromMs, period.toMs);
+  return <div aria-label={'Patrol performance ' + period.label}>
     <div className='flex items-center justify-between gap-2'>
       <p className='mx-rail-heading'>Patrol Performance</p>
       <span className='rounded-full border border-cyan-400/30 bg-cyan-400/10 px-2 py-0.5 text-[11px] font-semibold text-cyan-200'>Total {loading ? '…' : total}</span>
@@ -2793,11 +2952,11 @@ function PatrolPerformancePanel({ rows, loading, onOpen }: { rows: AssistantPatr
   </div>;
 }
 
-function PatrolPerformanceList({ rows, bucket }: { rows: AssistantPatrolRow[]; bucket: PatrolPerformanceBucket }) {
-  if (!rows.length) return <p>No {PATROL_PERFORMANCE_STYLE[bucket].label.toLowerCase()} patrol sessions today.</p>;
+function PatrolPerformanceList({ rows, bucket, periodLabel }: { rows: AssistantPatrolRow[]; bucket: PatrolPerformanceBucket; periodLabel: string }) {
+  if (!rows.length) return <p>No {PATROL_PERFORMANCE_STYLE[bucket].label.toLowerCase()} patrol sessions · {periodLabel}.</p>;
   const sorted = [...rows].sort((a, b) => new Date(a.scheduled_start ?? 0).getTime() - new Date(b.scheduled_start ?? 0).getTime());
   return <div className='space-y-2'>
-    <p className='text-slate-300'>Period: Today ({sorted.length})</p>
+    <p className='text-slate-300'>Period: {periodLabel} ({sorted.length})</p>
     {sorted.map((row) => <div key={row.id} className='rounded-xl border border-white/10 bg-slate-950/70 p-3 font-mono text-sm text-slate-100'>{patrolHeadline(row)}</div>)}
   </div>;
 }
